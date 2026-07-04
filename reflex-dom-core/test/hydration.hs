@@ -47,7 +47,7 @@ import Data.Functor.Identity
 import Data.Functor.Misc
 import Data.GADT.Compare.TH
 import Data.GADT.Show.TH
-import Data.IORef (IORef)
+import Data.IORef (IORef, newIORef, atomicModifyIORef')
 import Data.List (sort)
 import Data.Maybe
 import Data.Proxy
@@ -63,6 +63,7 @@ import Reflex.Patch.DMapWithMove
 import System.Directory
 import System.Environment
 import System.IO (stderr)
+import System.IO.Unsafe (unsafePerformIO)
 import System.IO.Silently
 import System.IO.Temp
 import System.Process
@@ -87,14 +88,31 @@ import qualified Test.WebDriver as WD
 import qualified Test.WebDriver.Capabilities as WD
 
 import Test.Util.ChromeFlags
-import Test.Util.UnshareNetwork
 
 chromium :: FilePath
 chromium = $(staticWhich "chromium")
 
-seleniumPort, jsaddlePort :: PortNumber
+seleniumPort :: PortNumber
 seleniumPort = 8000
-jsaddlePort = 8001
+
+-- | Every test gets its own jsaddle server on a fresh port. Reusing one port
+-- causes two kinds of cross-test contamination:
+--
+--   * Chrome pools keep-alive connections per origin. Cancelling a test's
+--     warp thread kills its accept loop but not its already-spawned
+--     per-connection handler threads, so the next test's page load can be
+--     answered by the previous test's handler, serving the previous test's
+--     HTML.
+--
+--   * jsaddle's client JS retries its websocket connection every second
+--     when the connection is lost, so a lingering page from a previous test
+--     can connect to the next test's server and consume its jsaddle entry
+--     point before the fresh page loads.
+--
+-- Fresh ports are safe here because the test process runs in its own
+-- network namespace (see unshare-init.c).
+jsaddlePortRange :: PortNumber
+jsaddlePortRange = 20000
 
 -- TODO Remove orphan
 instance MonadRef WD where
@@ -150,7 +168,8 @@ deriving instance MonadFail WD
 
 main :: IO ()
 main = do
-  unshareNetwork
+  -- The user/network namespace isolating this test's ports is unshared in a
+  -- C constructor (see unshare-init.c) before the threaded RTS starts.
   isHeadless <- (== Nothing) <$> lookupEnv "NO_HEADLESS"
   withSandboxedChromeFlags isHeadless $ \chromeFlags -> do
     withSeleniumServer $ \selenium -> do
@@ -1884,6 +1903,10 @@ findElemsWithRetry = withRetry . WD.findElems
 getBody :: WD WD.Element
 getBody = WD.findElem $ WD.ByTag "body"
 
+{-# NOINLINE pageLoadCounter #-}
+pageLoadCounter :: IORef Int
+pageLoadCounter = unsafePerformIO $ newIORef 0
+
 withRetry :: forall a. WD a -> WD a
 withRetry a = wait 300
   where wait :: Int -> WD a
@@ -1963,14 +1986,16 @@ testWidgetDebug' hardFailure withDebugging beforeJS afterSwitchover bodyWidget =
         mainHydrationWidgetWithSwitchoverActionWithFailure' onFailure switchOverAction blank bodyWidget
         putStrLnDebug "syncPoint after mainHydrationWidgetWithSwitchoverAction"
         syncPoint
-  application <- liftIO $ jsaddleOr defaultConnectionOptions entryPoint $ \_ sendResponse -> do
-    putStrLnDebug "sending response"
+  application <- liftIO $ jsaddleOr defaultConnectionOptions entryPoint $ \request sendResponse -> do
+    putStrLnDebug $ "sending response for " <> TE.decodeUtf8 (rawPathInfo request <> rawQueryString request)
     r <- sendResponse $ responseLBS status200 [] $ "<!doctype html>\n" <> LBS.fromStrict html
     putStrLnDebug "sent response"
     return r
   waitJSaddle <- liftIO newEmptyMVar
-  let settings = foldr ($) Warp.defaultSettings
-        [ Warp.setPort $ fromIntegral $ toInteger jsaddlePort
+  testNumber <- liftIO $ atomicModifyIORef' pageLoadCounter $ \n -> (n + 1, n + 1)
+  let testJsaddlePort = jsaddlePortRange + fromIntegral testNumber
+      settings = foldr ($) Warp.defaultSettings
+        [ Warp.setPort $ fromIntegral $ toInteger testJsaddlePort
         , Warp.setBeforeMainLoop $ do
             putStrLnDebug "putting waitJSaddle"
             putMVar waitJSaddle ()
@@ -1982,8 +2007,8 @@ testWidgetDebug' hardFailure withDebugging beforeJS afterSwitchover bodyWidget =
   withAsync' jsaddleWarp $ do
     putStrLnDebug "taking waitJSaddle"
     liftIO $ takeMVar waitJSaddle
-    putStrLnDebug "opening page"
-    WD.openPage $ "http://localhost:" <> show jsaddlePort
+    putStrLnDebug $ "opening page on port " <> T.pack (show testJsaddlePort)
+    WD.openPage $ "http://localhost:" <> show testJsaddlePort
     putStrLnDebug "running beforeJS"
     a <- beforeJS
     putStrLnDebug "putting waitBeforeJS"

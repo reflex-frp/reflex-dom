@@ -233,7 +233,12 @@ test-suite hydration
                , websockets
                , which
   hs-source-dirs: test
-  ghc-options: -rtsopts "-with-rtsopts=-T -V0" -Wall -fwarn-tabs -funbox-strict-fields -O2 -ferror-spans
+  -- The network namespace setup lives in a C constructor (unshare-init.c)
+  -- because unshare(CLONE_NEWUSER) fails with EINVAL once the threaded RTS
+  -- has spawned its OS threads, and -threaded is required by warp's
+  -- time-manager.
+  c-sources: test/unshare-init.c
+  ghc-options: -threaded -rtsopts "-with-rtsopts=-T -V0" -Wall -fwarn-tabs -funbox-strict-fields -O2 -ferror-spans
   ghc-prof-options: -fprof-auto -optP-DPROFILING
   main-is: hydration.hs
   type: exitcode-stdio-1.0
