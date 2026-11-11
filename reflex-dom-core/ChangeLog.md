@@ -5,6 +5,17 @@
 * Use the patched JSaddle-Warp sender in repository test builds.
 * Fix hydration of keyed collections (`traverseDMapWithKeyWithAdjust`, `traverseIntMapWithKeyWithAdjust`, `traverseDMapWithKeyWithAdjustWithMove`, and so `listWithKey`, `listHoldWithKey`, `simpleList`, etc.) that are patched before switchover, for example at `postBuild`. Their server-rendered children were deleted after hydration whenever the DOM update for such a patch ran after the hydration pass, which always happens with the wasm and JavaScript backends.
 * Allow aeson 2.3.
+* Build with ghcjs-dom 0.10 / jsaddle-dom 0.10 (bindings regenerated from
+  current specifications).  The `EventType` family follows the
+  specifications' event types: `Click` and `Contextmenu` are
+  `PointerEvent`s, the drag events `DragEvent`s, `Input` an `InputEvent`
+  and `Submit` a `SubmitEvent`.
+  Events no longer in any specification (`beforecut`, `beforecopy`,
+  `beforepaste`, `mousewheel`, `search`) are still bound by name.
+* New manual flag `jsffi` (default on).  On the JavaScript backends,
+  turning it off (together with ghcjs-dom's `jsffi` flag) builds the jsaddle
+  implementation (`src-ghc`) instead of the JavaScript FFI one, for
+  applications written against jsaddle.
 
 ## 0.8.1.4
 * Support hashable 1.5 in JS backend
