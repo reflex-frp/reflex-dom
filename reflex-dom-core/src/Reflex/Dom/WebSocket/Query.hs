@@ -12,15 +12,15 @@ import Reflex.Dom.WebSocket
 import Data.Maybe
 import Language.Javascript.JSaddle.Types (MonadJSM)
 
-runWebSocketQuery :: (MonadJSM m, MonadJSM (Performable m), PostBuild t m, TriggerEvent t m, PerformEvent t m, MonadHold t m, ToJSON q, MonadFix m, Query q, FromJSON (QueryResult q), Commutative q, Group q, Eq q)
+runWebSocketQuery :: (MonadJSM m, MonadJSM (Performable m), TriggerEvent t m, PerformEvent t m, MonadHold t m, ToJSON q, MonadFix m, Query q, FromJSON (QueryResult q), Commutative q, Group q, Eq q)
                   => QueryT t q m a
                   -> Text -- ^ WebSocket url
                   -> m a
 runWebSocketQuery app url = do
-  postBuild <- getPostBuild
+  nowEvent <- now
   rec ws <- jsonWebSocket url $ def { _webSocketConfig_send = pure <$> updatedRequest }
       (a, request) <- cropQueryT app $ fromMaybe mempty <$> _webSocket_recv ws
-      let updatedRequest = leftmost [updated request, tag (current request) postBuild]
+      let updatedRequest = leftmost [updated request, tag (current request) nowEvent]
   return a
 
 cropQueryT :: (Reflex t, MonadHold t m, MonadFix m, Query q, Commutative q, Group q, Eq q)

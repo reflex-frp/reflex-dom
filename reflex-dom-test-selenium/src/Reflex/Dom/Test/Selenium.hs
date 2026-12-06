@@ -111,7 +111,7 @@ chromeConfig fp flags =
 
 -- | The environment in which your widgets can be tested
 type TestWidget t m =
-  (DomBuilder t m, MonadHold t m, PostBuild t m
+  (DomBuilder t m, MonadHold t m
   , Prerender t m, PerformEvent t m, TriggerEvent t m
   , MonadFix m, MonadIO (Performable m), MonadIO m)
 

@@ -15,7 +15,6 @@ import Reflex.Dom.Class
 import Reflex.Dom.Widget.Basic
 import Reflex.Dynamic
 import Reflex.PerformEvent.Class
-import Reflex.PostBuild.Class
 
 import Control.Monad.Fix
 import Data.Fixed
@@ -27,7 +26,7 @@ import GHCJS.DOM.Element
 import GHCJS.DOM.Types (MonadJSM)
 
 -- |A list view for long lists. Creates a scrollable element and only renders child row elements near the current scroll position.
-virtualListWithSelection :: forall t m k v. (DomBuilder t m, PostBuild t m, MonadHold t m, PerformEvent t m, MonadJSM (Performable m), DomBuilderSpace m ~ GhcjsDomSpace, MonadFix m, Ord k, Eq v)
+virtualListWithSelection :: forall t m k v. (DomBuilder t m, MonadHold t m, PerformEvent t m, MonadJSM (Performable m), DomBuilderSpace m ~ GhcjsDomSpace, MonadFix m, Ord k, Eq v)
   => Dynamic t Int -- ^ The height of the visible region in pixels
   -> Int -- ^ The height of each row in pixels
   -> Dynamic t Int -- ^ The total number of items
@@ -52,14 +51,14 @@ virtualListWithSelection heightPx rowPx maxIndex i0 setI listTag listAttrs rowTa
             return $ fmap (const k) (domEvent Click li)
         return lis
       selected <- holdDyn (indexToKey i0) sel
-      pb <- getPostBuild
+      start <- now
       scrollPosition <- holdDyn 0 $ leftmost [ round <$> domEvent Scroll container
-                                             , fmap (const (i0 * rowPx)) pb
+                                             , fmap (const (i0 * rowPx)) start
                                              ]
       let window = zipDynWith (findWindow rowPx) heightPx scrollPosition
           itemsInWindow = zipDynWith (\(_,(idx,num)) is -> Map.fromList $ map (\i -> let ix = indexToKey i in (ix, Map.lookup ix is)) [idx .. idx + num]) window items
-  postBuild <- getPostBuild
-  performEvent_ $ ffor (leftmost [setI, i0 <$ postBuild]) $ \i ->
+  nowEvent <- now
+  performEvent_ $ ffor (leftmost [setI, i0 <$ nowEvent]) $ \i ->
     setScrollTop (_element_raw container) (i * rowPx)
   let indexAndLength = fmap snd window
   return (indexAndLength, sel)
@@ -81,7 +80,7 @@ virtualListWithSelection heightPx rowPx maxIndex i0 setI listTag listAttrs rowTa
           preItems = min startingIndex numItems
       in (topPx - preItems * sizeIncrement, (startingIndex - preItems, preItems + numItems * 2))
 
-virtualList :: forall t m k v a. (DomBuilder t m, PostBuild t m, MonadHold t m, PerformEvent t m, MonadJSM (Performable m), DomBuilderSpace m ~ GhcjsDomSpace, MonadFix m, Ord k)
+virtualList :: forall t m k v a. (DomBuilder t m, MonadHold t m, PerformEvent t m, MonadJSM (Performable m), DomBuilderSpace m ~ GhcjsDomSpace, MonadFix m, Ord k)
   => Dynamic t Int -- ^ A 'Dynamic' of the visible region's height in pixels
   -> Int -- ^ The fixed height of each row in pixels
   -> Dynamic t Int -- ^ A 'Dynamic' of the total number of items
@@ -96,14 +95,14 @@ virtualList heightPx rowPx maxIndex i0 setI keyToIndex items0 itemsUpdate itemBu
   let virtualH = mkVirtualHeight <$> maxIndex
       containerStyle = fmap mkContainer heightPx
       viewportStyle = fmap mkViewport heightPx
-  pb <- getPostBuild
+  start <- now
   rec (viewport, result) <- elDynAttr "div" containerStyle $ elDynAttr' "div" viewportStyle $ elDynAttr "div" virtualH $
         listWithKeyShallowDiff items0 itemsUpdate $ \k v e -> elAttr "div" (mkRow k) $ itemBuilder k v e
       scrollPosition <- holdDyn 0 $ leftmost [ round <$> domEvent Scroll viewport
-                                             , fmap (const (i0 * rowPx)) pb
+                                             , fmap (const (i0 * rowPx)) start
                                              ]
       let window = zipDynWith (findWindow rowPx) heightPx scrollPosition
-  performEvent_ $ ffor (leftmost [setI, i0 <$ pb]) $ \i ->
+  performEvent_ $ ffor (leftmost [setI, i0 <$ start]) $ \i ->
     setScrollTop (_element_raw viewport) (i * rowPx)
   uniqWindow <- holdUniqDyn window
   return (uniqWindow, result)
@@ -126,7 +125,7 @@ virtualList heightPx rowPx maxIndex i0 setI keyToIndex items0 itemsUpdate itemBu
       in (startingIndex, numItems)
 
 virtualListBuffered
-  :: (DomBuilder t m, PostBuild t m, MonadHold t m, PerformEvent t m, MonadJSM (Performable m), DomBuilderSpace m ~ GhcjsDomSpace, MonadFix m, Ord k)
+  :: (DomBuilder t m, MonadHold t m, PerformEvent t m, MonadJSM (Performable m), DomBuilderSpace m ~ GhcjsDomSpace, MonadFix m, Ord k)
   => Int
   -> Dynamic t Int
   -> Int
@@ -140,13 +139,13 @@ virtualListBuffered
   -> m (Event t (Int, Int), Dynamic t (Map k a))
 virtualListBuffered buffer heightPx rowPx maxIndex i0 setI keyToIndex items0 itemsUpdate itemBuilder = do
     (win, m) <- virtualList heightPx rowPx maxIndex i0 setI keyToIndex items0 itemsUpdate itemBuilder
-    pb <- getPostBuild
+    start <- now
     let extendWin o l = (max 0 (o - l * (buffer-1) `div` 2), l * buffer)
     rec let winHitEdge = attachWithMaybe (\(oldOffset, oldLimit) (winOffset, winLimit) ->
               if winOffset > oldOffset && winOffset + winLimit < oldOffset + oldLimit
                  then Nothing
                  else Just (extendWin winOffset winLimit)) (current winBuffered) (updated win)
         winBuffered <- holdDyn (0, 0) $ leftmost [ winHitEdge
-                                                 , attachPromptlyDynWith (\(x, y) _ -> extendWin x y) win pb
+                                                 , attachPromptlyDynWith (\(x, y) _ -> extendWin x y) win start
                                                  ]
     return (updated winBuffered, m)

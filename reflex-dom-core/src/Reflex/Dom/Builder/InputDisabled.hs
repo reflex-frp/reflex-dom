@@ -65,9 +65,6 @@ disableElementConfig cfg = cfg
   , _elementConfig_modifyAttributes = fmap (Map.delete "disabled") <$> _elementConfig_modifyAttributes cfg
   }
 
-instance PostBuild t m => PostBuild t (InputDisabledT m) where
-  getPostBuild = lift getPostBuild
-
 deriving instance TriggerEvent t m => TriggerEvent t (InputDisabledT m)
 
 instance MonadReflexCreateTrigger t m => MonadReflexCreateTrigger t (InputDisabledT m) where

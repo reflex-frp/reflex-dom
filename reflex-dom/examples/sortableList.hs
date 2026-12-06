@@ -59,7 +59,7 @@ main = mainWidget $ do
     simpleSortableList f testMap resort resortSlow
   return ()
 
-displayRedrawTime :: (DomBuilder t m, MonadHold t m, PostBuild t m, PerformEvent t m, TriggerEvent t m, MonadIO (Performable m)) => Event t a -> m ()
+displayRedrawTime :: (DomBuilder t m, MonadHold t m, PerformEvent t m, TriggerEvent t m, MonadIO (Performable m)) => Event t a -> m ()
 displayRedrawTime e = do
   et1 <- performEvent $ liftIO getCurrentTime <$ e
   et1' <- delay 0 et1

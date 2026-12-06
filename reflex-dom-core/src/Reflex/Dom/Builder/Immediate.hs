@@ -168,8 +168,6 @@ import Reflex.Host.Class
 import Reflex.Patch.MapWithMove (PatchMapWithMove(..))
 import Reflex.PerformEvent.Base (PerformEventT)
 import Reflex.PerformEvent.Class
-import Reflex.PostBuild.Base (PostBuildT)
-import Reflex.PostBuild.Class
 #ifdef PROFILE_REFLEX
 import Reflex.Profiled
 #endif
@@ -247,7 +245,7 @@ data HydrationDomBuilderEnv t m = HydrationDomBuilderEnv
   }
 
 -- | A monad for DomBuilder which just gets the results of children and pushes
--- work into an action that is delayed until after postBuild (to match the
+-- work into an action that is delayed until after the build (to match the
 -- static builder). The action runs in 'HydrationRunnerT', which performs the
 -- DOM takeover and sets up the events, after which point this monad will
 -- continue in the vein of 'ImmediateDomBuilderT'.
@@ -784,7 +782,7 @@ type DomHost =
 #endif
   (SpiderHost Global)
 
-type DomCoreWidget x = PostBuildT DomTimeline (WithJSContextSingleton x (PerformEventT DomTimeline DomHost))
+type DomCoreWidget x = WithJSContextSingleton x (PerformEventT DomTimeline DomHost)
 type HydrationM = DomCoreWidget ()
 
 {-# INLINE elementInternal #-}
@@ -825,7 +823,7 @@ hydrateElement
 hydrateElement elementTag cfg child = do
   ctx <- askJSM
   events <- askEvents
-  -- Schedule everything for after postBuild, except for getting the result itself
+  -- Schedule everything for after the build, except for getting the result itself
   parentRef <- liftIO $ newIORef $ error "Parent not yet initialized"
   e' <- liftIO $ newIORef $ error "hydrateElement: Element not yet initialized"
   env <- HydrationDomBuilderT ask
@@ -998,7 +996,7 @@ inputElementInternal cfg = getHydrationMode >>= \case
     -- When the value has been updated by setValue before switchover, we must
     -- send an update here to remain in sync. This is because the later
     -- requestDomAction based on the setValue event will not capture events
-    -- happening before postBuild, because this code runs after switchover.
+    -- that happened before switchover, because this code runs after switchover.
     when (v0 /= switchoverValue) $ liftIO $ triggerChangeBySetValue switchoverValue
     -- The user could have altered the value before switchover. This must be
     -- triggered after the setValue one in order for the events to be in the
@@ -1020,8 +1018,8 @@ inputElementInternal cfg = getHydrationMode >>= \case
     -- When the checked state has been updated by setChecked before
     -- switchover, we must send an update here to remain in sync. This is
     -- because the later requestDomAction based on the setChecked event will not
-    -- capture events happening before postBuild, because this code runs after
-    -- switchover.
+    -- capture events that happened before switchover, because this code runs
+    -- after switchover.
     when (c0 /= switchoverChecked) $ liftIO $ triggerCheckedChangedBySetChecked switchoverChecked
     -- The user could have clicked the checkbox before switchover, we only
     -- detect cases where they flipped the state. This must be triggered after
@@ -1120,7 +1118,7 @@ textAreaElementInternal cfg = getHydrationMode >>= \case
     -- When the value has been updated by setValue before switchover, we must
     -- send an update here to remain in sync. This is because the later
     -- requestDomAction based on the setValue event will not capture events
-    -- happening before postBuild, because this code runs after switchover.
+    -- that happened before switchover, because this code runs after switchover.
     when (v0 /= switchoverValue) $ liftIO $ triggerChangeBySetValue switchoverValue
     -- The user could have altered the value before switchover. This must be
     -- triggered after the setValue one in order for the events to be in the
@@ -2223,10 +2221,6 @@ instance PerformEvent t m => PerformEvent t (HydrationDomBuilderT s t m) where
   performEvent_ e = lift $ performEvent_ e
   {-# INLINABLE performEvent #-}
   performEvent e = lift $ performEvent e
-
-instance PostBuild t m => PostBuild t (HydrationDomBuilderT s t m) where
-  {-# INLINABLE getPostBuild #-}
-  getPostBuild = lift getPostBuild
 
 instance MonadReflexCreateTrigger t m => MonadReflexCreateTrigger t (HydrationDomBuilderT s t m) where
   {-# INLINABLE newEventWithTrigger #-}

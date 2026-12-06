@@ -14,6 +14,9 @@
 {-# LANGUAGE TypeOperators #-}
 {-# LANGUAGE UndecidableInstances #-}
 {-# LANGUAGE UndecidableSuperClasses #-}
+-- For the PostBuild instance of UnrunnableT, which keeps getPostBuild in
+-- prerender clients compiling although reflex deprecates PostBuild.
+{-# OPTIONS_GHC -Wno-deprecations #-}
 
 -- | Render the first widget on the server, and the second on the client.
 module Reflex.Dom.Prerender
@@ -67,7 +70,6 @@ type PrerenderBaseConstraints t m =
   , MonadReflexCreateTrigger t m
   , MonadSample t (Performable m)
   , PerformEvent t m
-  , PostBuild t m
   , PrimMonad m
   , Ref (Performable m) ~ IORef
   , Ref m ~ IORef
@@ -93,9 +95,7 @@ instance (ReflexHost t, Adjustable t m, PrerenderBaseConstraints t m) => Prerend
   prerender _ client = pure <$> client
 
 instance (Adjustable t m, PrerenderBaseConstraints t m, ReflexHost t) => Prerender t (HydrationDomBuilderT HydrationDomSpace t m) where
-  -- | PostBuildT is needed here because we delay running the client builder
-  -- until after switchover, at which point the postBuild of @m@ has already fired
-  type Client (HydrationDomBuilderT HydrationDomSpace t m) = PostBuildT t (HydrationDomBuilderT GhcjsDomSpace t m)
+  type Client (HydrationDomBuilderT HydrationDomSpace t m) = HydrationDomBuilderT GhcjsDomSpace t m
   -- | Runs the server widget up until switchover, then replaces it with the
   -- client widget.
   prerender server client = do
@@ -124,10 +124,10 @@ instance (Adjustable t m, PrerenderBaseConstraints t m, ReflexHost t) => Prerend
     (a', trigger) <- newTriggerEvent
     getHydrationMode >>= \case
       HydrationMode_Immediate -> do
-        liftIO . trigger <=< lift $ runHydrationDomBuilderT (runPostBuildT client) clientEnv events
+        liftIO . trigger <=< lift $ runHydrationDomBuilderT client clientEnv events
         append $ DOM.toNode df
       HydrationMode_Hydrating -> addHydrationStep $ do
-        liftIO . trigger <=< lift $ runHydrationDomBuilderT (runPostBuildT client) clientEnv events
+        liftIO . trigger <=< lift $ runHydrationDomBuilderT client clientEnv events
         insertBefore df =<< deleteToPrerenderEnd doc
     holdDyn a0 a'
 
@@ -192,8 +192,7 @@ instance Monad m => MonadIO (UnrunnableT t m) where
 instance Monad m => MonadJSM (UnrunnableT t m) where
   liftJSM' _ = unrunnable
 #endif
-instance (Reflex t, Monad m, MonadHold t m) => PostBuild t (UnrunnableT t m) where
-  getPostBuild = unrunnable
+instance (Reflex t, MonadHold t m) => PostBuild t (UnrunnableT t m)
 instance Monad m => PrimMonad (UnrunnableT t m) where
   type PrimState (UnrunnableT t m) = PrimState IO
   primitive _ = unrunnable

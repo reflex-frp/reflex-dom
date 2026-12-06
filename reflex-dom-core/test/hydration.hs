@@ -181,9 +181,9 @@ tests withDebugging wdConfig caps _selenium = do
     it "works" $ runWD $ do
       testWidgetStatic (checkBodyText "hello world") $ do
         text "hello world"
-    it "works with postBuild" $ runWD $ do
+    it "works with now" $ runWD $ do
       testWidgetStatic (checkBodyText "pb") $ do
-        pb <- getPostBuild
+        pb <- now
         void $ textNode $ TextNodeConfig "" $ Just $ "pb" <$ pb
     it "works for adjacent text nodes" $ runWD $ do
       testWidgetStatic (checkBodyText "hello world") $ do
@@ -191,7 +191,7 @@ tests withDebugging wdConfig caps _selenium = do
         text "world"
     it "works for empty adjacent text nodes" $ runWD $ do
       testWidgetStatic (checkBodyText "hello world") $ do
-        pb <- getPostBuild
+        pb <- now
         text ""
         text ""
         _ <- textNode $ TextNodeConfig "" $ Just $ "hello " <$ pb
@@ -220,13 +220,13 @@ tests withDebugging wdConfig caps _selenium = do
           el "span" $ text "hello world"
           text ""
 -- TODO I think these two tests are broken
---    it "updates after postBuild" $ runWD $ do
+--    it "updates after now" $ runWD $ do
 --      testWidget (checkBodyText "initial") (checkBodyText "after") $ do
---        after <- delay 0 =<< getPostBuild
+--        after <- delay 0 =<< now
 --        void $ textNode $ TextNodeConfig "initial" $ Just $ "after" <$ after
---    it "updates immediately after postBuild" $ runWD $ do
+--    it "updates immediately after now" $ runWD $ do
 --      testWidget (checkBodyText "pb") (checkBodyText "after") $ do
---        pb <- getPostBuild
+--        pb <- now
 --        after <- delay 0 pb
 --        void $ textNode $ TextNodeConfig "initial" $ Just $ leftmost ["pb" <$ pb, "after" <$ after]
     it "updates in immediate mode" $ runWD $ do
@@ -313,7 +313,7 @@ tests withDebugging wdConfig caps _selenium = do
               WD.attr e "value" `shouldBeWithRetryM` Just "test"
         testWidget' checkStatic checkHydrated $ void $ inputElement $ def
           & inputElementConfig_initialValue .~ "test"
-      it "updates value attribute at postBuild" $ runWD $ do
+      it "updates value attribute at build time" $ runWD $ do
         let checkStatic = do
               e <- findElemWithRetry $ WD.ByTag "input"
               WD.attr e "value" `shouldBeWithRetryM` Just "test-updated"
@@ -321,7 +321,7 @@ tests withDebugging wdConfig caps _selenium = do
             checkHydrated e = do
               WD.attr e "value" `shouldBeWithRetryM` Just "test-updated"
         testWidget' checkStatic checkHydrated $ do
-          pb <- getPostBuild
+          pb <- now
           _ <- inputElement $ def
             & inputElementConfig_initialValue .~ "test"
             & inputElementConfig_setValue .~ ("test-updated" <$ pb)
@@ -354,7 +354,7 @@ tests withDebugging wdConfig caps _selenium = do
             checkValue e = do
               WD.attr e "checked" `shouldBeWithRetryM` Just "true"
         testWidget' checkStatic checkValue $ do
-          pb <- getPostBuild
+          pb <- now
           _ <- inputElement $ def
             & initialAttributes .~ "type" =: "checkbox"
             & inputElementConfig_initialChecked .~ False
@@ -505,7 +505,7 @@ tests withDebugging wdConfig caps _selenium = do
           e <- inputElement def
           performEvent_ $ liftIO . writeRef input <$> _inputElement_input e
           performEvent_ $ liftIO . writeRef update <$> updated (_inputElement_value e)
-      it "does not fire _input event when the value is updated at postBuild" $ runWD $ do
+      it "does not fire _input event when the value is updated at build time" $ runWD $ do
         input <- newRef (Nothing :: Maybe Text)
         let checkStatic = do
               e <- findElemWithRetry $ WD.ByTag "input"
@@ -515,17 +515,17 @@ tests withDebugging wdConfig caps _selenium = do
               WD.attr e "value" `shouldBeWithRetryM` Just "pb"
               readRef input `shouldBeWithRetryM` Nothing
         testWidget' checkStatic checkHydrated $ do
-          pb <- getPostBuild
+          pb <- now
           e <- inputElement $ def & inputElementConfig_setValue .~ ("pb" <$ pb)
           performEvent_ $ liftIO . writeRef input . Just <$> _inputElement_input e
-      it "SSR produces correct DOM based on inputElement values when setValue happens at postBuild" $ runWD $ do
+      it "SSR produces correct DOM based on inputElement values when setValue happens at build time" $ runWD $ do
         let checkBoth = do
               input <- findElemWithRetry $ WD.ByTag "input"
               WD.attr input "value" `shouldBeWithRetryM` Just "pb"
               p <- findElemWithRetry (WD.ByTag "p")
               shouldContainText "pb" p
         testWidget checkBoth checkBoth $ do
-          pb <- getPostBuild
+          pb <- now
           e <- inputElement $ def & inputElementConfig_setValue .~ ("pb" <$ pb)
           el "p" $ dynText $ _inputElement_value e
       it "does not fail when both setValue AND user updated value happen before switchover" $ runWD $ do
@@ -547,7 +547,7 @@ tests withDebugging wdConfig caps _selenium = do
               shouldContainText "pbabc pb" h2_value
               pure ()
         testWidget' checkStatic checkHydrated $ do
-          pb <- getPostBuild
+          pb <- now
           e <- inputElement $ def & inputElementConfig_setValue .~ ("pb" <$ pb)
           el "h1" $ dynText $ _inputElement_value e
           el "h2" $ dynText . fmap T.unwords <=< foldDyn (:) [] $ updated $ _inputElement_value e
@@ -567,7 +567,7 @@ tests withDebugging wdConfig caps _selenium = do
               shouldContainText "pbabc" p
               pure ()
         testWidget' checkStatic checkHydrated $ do
-          pb <- getPostBuild
+          pb <- now
           e <- inputElement $ def & inputElementConfig_setValue .~ ("pb" <$ pb)
           el "p" $ dynText $ _inputElement_value e
       it "input event and (updated value) fire correctly when both setValue AND user updated value happen before switchover" $ runWD $ do
@@ -593,7 +593,7 @@ tests withDebugging wdConfig caps _selenium = do
               pure ()
         testWidget' checkStatic checkHydrated $ do
           liftIO $ writeRef valRef []
-          pb <- getPostBuild
+          pb <- now
           e <- inputElement $ def & inputElementConfig_setValue .~ ("pb" <$ pb)
           el "p" $ dynText $ _inputElement_value e
           performEvent_ $ consRef valRef <$> updated (_inputElement_value e)
@@ -689,7 +689,7 @@ tests withDebugging wdConfig caps _selenium = do
               WD.attr e "value" `shouldBeWithRetryM` Just "test"
         testWidget' checkStatic checkHydrated $ void $ textAreaElement $ def
           & textAreaElementConfig_initialValue .~ "test"
-      it "updates value attribute at postBuild" $ runWD $ do
+      it "updates value attribute at build time" $ runWD $ do
         let checkStatic = do
               e <- findElemWithRetry $ WD.ByTag "textarea"
               WD.attr e "value" `shouldBeWithRetryM` Just "test-updated"
@@ -697,7 +697,7 @@ tests withDebugging wdConfig caps _selenium = do
             checkHydrated e = do
               WD.attr e "value" `shouldBeWithRetryM` Just "test-updated"
         testWidget' checkStatic checkHydrated $ do
-          pb <- getPostBuild
+          pb <- now
           _ <- textAreaElement $ def
             & textAreaElementConfig_initialValue .~ "test"
             & textAreaElementConfig_setValue .~ ("test-updated" <$ pb)
@@ -787,7 +787,7 @@ tests withDebugging wdConfig caps _selenium = do
           e <- textAreaElement def
           performEvent_ $ liftIO . writeRef textarea <$> _textAreaElement_input e
           performEvent_ $ liftIO . writeRef update <$> updated (_textAreaElement_value e)
-      it "does not fire _input event when the value is updated at postBuild" $ runWD $ do
+      it "does not fire _input event when the value is updated at build time" $ runWD $ do
         textarea <- newRef (Nothing :: Maybe Text)
         let checkStatic = do
               e <- findElemWithRetry $ WD.ByTag "textarea"
@@ -797,17 +797,17 @@ tests withDebugging wdConfig caps _selenium = do
               WD.attr e "value" `shouldBeWithRetryM` Just "pb"
               readRef textarea `shouldBeWithRetryM` Nothing
         testWidget' checkStatic checkHydrated $ do
-          pb <- getPostBuild
+          pb <- now
           e <- textAreaElement $ def & textAreaElementConfig_setValue .~ ("pb" <$ pb)
           performEvent_ $ liftIO . writeRef textarea . Just <$> _textAreaElement_input e
-      it "SSR produces correct DOM based on textAreaElement values when setValue happens at postBuild" $ runWD $ do
+      it "SSR produces correct DOM based on textAreaElement values when setValue happens at build time" $ runWD $ do
         let checkBoth = do
               textarea <- findElemWithRetry $ WD.ByTag "textarea"
               WD.attr textarea "value" `shouldBeWithRetryM` Just "pb"
               p <- findElemWithRetry (WD.ByTag "p")
               shouldContainText "pb" p
         testWidget checkBoth checkBoth $ do
-          pb <- getPostBuild
+          pb <- now
           e <- textAreaElement $ def & textAreaElementConfig_setValue .~ ("pb" <$ pb)
           el "p" $ dynText $ _textAreaElement_value e
       it "does not fail when both setValue AND user updated value happen before switchover" $ runWD $ do
@@ -829,7 +829,7 @@ tests withDebugging wdConfig caps _selenium = do
               shouldContainText "pbabc pb" h2_value
               pure ()
         testWidget' checkStatic checkHydrated $ do
-          pb <- getPostBuild
+          pb <- now
           e <- textAreaElement $ def & textAreaElementConfig_setValue .~ ("pb" <$ pb)
           el "h1" $ dynText $ _textAreaElement_value e
           el "h2" $ dynText . fmap T.unwords <=< foldDyn (:) [] $ updated $ _textAreaElement_value e
@@ -849,7 +849,7 @@ tests withDebugging wdConfig caps _selenium = do
               shouldContainText "pbabc" p
               pure ()
         testWidget' checkStatic checkHydrated $ do
-          pb <- getPostBuild
+          pb <- now
           e <- textAreaElement $ def & textAreaElementConfig_setValue .~ ("pb" <$ pb)
           el "p" $ dynText $ _textAreaElement_value e
 
@@ -1058,27 +1058,27 @@ tests withDebugging wdConfig caps _selenium = do
 --        )
 --        (traverse_ elementShouldBeRemoved)
 --        (el "span" $ prerender_ (text "One") (text "Two"))
-    it "postBuild works on server side" $ runWD $ do
+    it "now works on server side" $ runWD $ do
       lock :: MVar () <- liftIO newEmptyMVar
       testWidget (liftIO $ takeMVar lock) (pure ()) $ do
         prerender_ (do
-          pb <- getPostBuild
+          pb <- now
           performEvent_ $ liftIO (putMVar lock ()) <$ pb) blank
-    it "postBuild works on client side" $ runWD $ do
+    it "now works on client side" $ runWD $ do
       lock :: MVar () <- liftIO newEmptyMVar
       testWidget (pure ()) (liftIO $ takeMVar lock) $ do
         prerender_ blank $ do
-          pb <- getPostBuild
+          pb <- now
           performEvent_ $ liftIO (putMVar lock ()) <$ pb
     it "result Dynamic is updated *after* switchover" $ runWD $ do
-      let preSwitchover = checkBodyText "PostBuild"
+      let preSwitchover = checkBodyText "Now"
           check = checkBodyText "Client"
       testWidget preSwitchover check $ void $ do
         d <- prerender (pure "Initial") (pure "Client")
-        pb <- getPostBuild
+        pb <- now
         initial <- sample $ current d
-        textNode $ TextNodeConfig initial $ Just $ leftmost [updated d, "PostBuild" <$ pb]
-    -- This essentially checks that the client IO runs *after* switchover/postBuild,
+        textNode $ TextNodeConfig initial $ Just $ leftmost [updated d, "Now" <$ pb]
+    -- This essentially checks that the client IO runs *after* switchover,
     -- thus can't create conflicting DOM
     it "can't exploit IO to break hydration" $ runWD $ do
       let preSwitchover = checkBodyText "Initial"
@@ -1116,7 +1116,7 @@ tests withDebugging wdConfig caps _selenium = do
             shouldContainText "three" =<< findElemWithRetry (WD.ByTag "span")
       testWidget' setup check $ do
         replace <- triggerEventWithChan replaceChan
-        pb <- getPostBuild
+        pb <- now
         void $ runWithReplace (el "div" $ text "one") $ leftmost
           [ el "div" (text "two") <$ pb
           , el "span" . text <$> replace
@@ -1132,12 +1132,12 @@ tests withDebugging wdConfig caps _selenium = do
             shouldContainText "three" =<< findElemWithRetry (WD.ByTag "span")
       testWidget' setup check $ void $ flip runWithReplace never $ do
         replace <- triggerEventWithChan replaceChan
-        pb <- getPostBuild
+        pb <- now
         void $ runWithReplace (el "div" $ text "one") $ leftmost
           [ el "div" (text "two") <$ pb
           , el "span" . text <$> replace
           ]
-    it "can be nested in postBuild widget" $ runWD $ do
+    it "can be nested in a widget replaced at build time" $ runWD $ do
       replaceChan :: Chan Text <- liftIO newChan
       let setup = findElemWithRetry $ WD.ByTag "div"
           check ssr = do
@@ -1147,15 +1147,15 @@ tests withDebugging wdConfig caps _selenium = do
             elementShouldBeRemoved ssr
             shouldContainText "three" =<< findElemWithRetry (WD.ByTag "span")
       testWidget' setup check $ void $ do
-        pb <- getPostBuild
+        pb <- now
         runWithReplace (pure ()) $ ffor pb $ \() -> do
           replace <- triggerEventWithChan replaceChan
-          pb' <- getPostBuild
+          pb' <- now
           void $ runWithReplace (el "div" $ text "one") $ leftmost
             [ el "div" (text "two") <$ pb'
             , el "span" . text <$> replace
             ]
-    it "postBuild works in replaced widget" $ runWD $ do
+    it "now works in replaced widget" $ runWD $ do
       replaceChan <- liftIO newChan
       pbLock <- liftIO newEmptyMVar
       let check = liftIO $ do
@@ -1164,7 +1164,7 @@ tests withDebugging wdConfig caps _selenium = do
       testWidget (pure ()) check $ void $ do
         replace <- triggerEventWithChan replaceChan
         runWithReplace (pure ()) $ ffor replace $ \() -> do
-          pb <- getPostBuild
+          pb <- now
           performEvent_ $ liftIO (putMVar pbLock ()) <$ pb
     it "can be nested in event widget" $ runWD $ do
       replaceChan1 :: Chan Text <- liftIO newChan
@@ -1186,7 +1186,7 @@ tests withDebugging wdConfig caps _selenium = do
         replace1 <- triggerEventWithChan replaceChan1
         runWithReplace (pure ()) $ ffor replace1 $ \r1 -> do
           replace2 <- triggerEventWithChan replaceChan2
-          pb <- getPostBuild
+          pb <- now
           performEvent_ $ liftIO (putMVar lock ()) <$ pb
           void $ runWithReplace (el "div" $ text r1) $ leftmost
             [ el "span" . text <$> replace2
@@ -1206,7 +1206,7 @@ tests withDebugging wdConfig caps _selenium = do
         runWithReplace (pure ()) $ ffor replace $ \() -> do
           prerender_ (pure ()) $ do
             liftIO $ putMVar lock ()
-            pb <- getPostBuild
+            pb <- now
             performEvent_ $ liftIO (putMVar pbLock ()) <$ pb
     it "prerender returns in immediate mode" $ runWD $ do
       replaceChan <- liftIO newChan
@@ -1232,7 +1232,7 @@ tests withDebugging wdConfig caps _selenium = do
         replace <- triggerEventWithChan replaceChan
         prerender_ blank $ do
           void $ runWithReplace (el "div" $ text "one") $ el "span" . text <$> replace
-    it "works with postBuild in immediate mode (RHS of prerender)" $ runWD $ do
+    it "works with now in immediate mode (RHS of prerender)" $ runWD $ do
       replaceChan :: Chan Text <- liftIO newChan
       let check = do
             checkBodyText "two"
@@ -1244,7 +1244,7 @@ tests withDebugging wdConfig caps _selenium = do
       testWidget (pure ()) check $ void $ do
         replace <- triggerEventWithChan replaceChan
         prerender_ blank $ do
-          pb <- getPostBuild
+          pb <- now
           void $ runWithReplace (el "div" $ text "one") $ leftmost
             [ el "div" (text "two") <$ pb
             , el "span" . text <$> replace
@@ -1341,7 +1341,7 @@ tests withDebugging wdConfig caps _selenium = do
           liftIO $ writeChan chan $ PatchDMap $ DMap.singleton k (ComposeMaybe $ Just $ Identity v)
           e <- findElemWithRetry (WD.ById $ textKey k)
           checkItem e (textKey k) (T.pack $ show v)
-        postBuildPatch = PatchDMap $ DMap.fromList [Key_Char :=> ComposeMaybe Nothing, Key_Bool :=> ComposeMaybe (Just $ Identity True)]
+        nowPatch = PatchDMap $ DMap.fromList [Key_Char :=> ComposeMaybe Nothing, Key_Bool :=> ComposeMaybe (Just $ Identity True)]
     it "doesn't replace elements at switchover, can delete/update/insert" $ runWD $ do
       chan <- liftIO newChan
       let preSwitchover :: WD [WD.Element]
@@ -1355,22 +1355,22 @@ tests withDebugging wdConfig caps _selenium = do
       testWidget' preSwitchover check $ do
         (dmap, _evt) <- traverseDMapWithKeyWithAdjust widget keyMap =<< triggerEventWithChan chan
         liftIO $ dmap `H.shouldBe` keyMap
-    it "handles postBuild correctly" $ runWD $ do
+    it "handles now correctly" $ runWD $ do
       chan <- liftIO newChan
-      let preSwitchover = getAndCheckInitialItems $ applyAlways postBuildPatch keyMap
+      let preSwitchover = getAndCheckInitialItems $ applyAlways nowPatch keyMap
           check xs = do
-            withRetry $ checkInitialItems (applyAlways postBuildPatch keyMap) xs
+            withRetry $ checkInitialItems (applyAlways nowPatch keyMap) xs
             checkRemoval chan Key_Int
             checkInsert chan Key_Char 'B'
             checkReplace chan Key_Bool True
       testWidget' preSwitchover check $ void $ do
-        pb <- getPostBuild
+        pb <- now
         replace <- triggerEventWithChan chan
-        (dmap, _evt) <- traverseDMapWithKeyWithAdjust widget keyMap $ leftmost [postBuildPatch <$ pb, replace]
+        (dmap, _evt) <- traverseDMapWithKeyWithAdjust widget keyMap $ leftmost [nowPatch <$ pb, replace]
         liftIO $ dmap `H.shouldBe` keyMap
-    it "keeps items patched at postBuild when their DOM updates run after switchover" $ runWD $ do
+    it "keeps items patched at build time when their DOM updates run after switchover" $ runWD $ do
       chan <- liftIO newChan
-      let expected = applyAlways postBuildPatch keyMap
+      let expected = applyAlways nowPatch keyMap
           preSwitchover = do
             xs <- getAndCheckInitialItems expected
             holdAnimationFrames
@@ -1378,15 +1378,15 @@ tests withDebugging wdConfig caps _selenium = do
           check xs = do
             releaseAnimationFrames
             -- DOM updates run in the order they were requested, so once this
-            -- one is visible, the ones requested at postBuild have run too
+            -- one is visible, the ones requested at build time have run too
             liftIO $ writeChan chan ()
             checkTextInId "flushed" "yes"
             checkInitialItems expected xs
             checkInitialItems expected =<< WD.findElems (WD.ByTag "li")
       testWidget' preSwitchover check $ void $ do
-        pb <- getPostBuild
+        pb <- now
         flushed <- triggerEventWithChan chan
-        _ <- traverseDMapWithKeyWithAdjust widget keyMap $ postBuildPatch <$ pb
+        _ <- traverseDMapWithKeyWithAdjust widget keyMap $ nowPatch <$ pb
         divId "flushed" $ dynText =<< holdDyn "no" ("yes" <$ flushed)
     it "can delete/update/insert when built in prerender" $ runWD $ do
       chan <- liftIO newChan
@@ -1408,23 +1408,23 @@ tests withDebugging wdConfig caps _selenium = do
             checkReplace chan Key_Char 'B'
             checkInsert chan Key_Bool True
       testWidget (pure ()) check $ void $ do
-        pb <- getPostBuild
+        pb <- now
         runWithReplace (pure ()) $ ffor pb $ \() -> void $ do
           (dmap, _evt) <- traverseDMapWithKeyWithAdjust widget keyMap =<< triggerEventWithChan chan
           liftIO $ dmap `H.shouldBe` keyMap
     -- Should be fixed by prerender changes!
-    it "handles postBuild correctly in prerender" $ runWD $ do
+    it "handles now correctly in prerender" $ runWD $ do
       chan <- liftIO newChan
       let check = do
-            _ <- getAndCheckInitialItems $ applyAlways postBuildPatch keyMap
+            _ <- getAndCheckInitialItems $ applyAlways nowPatch keyMap
             checkRemoval chan Key_Int
             checkInsert chan Key_Char 'B'
             checkReplace chan Key_Bool True
       testWidget (pure ()) check $ do
         replace <- triggerEventWithChan chan
         prerender_ (pure ()) $ void $ do
-          pb <- getPostBuild
-          (dmap, _evt) <- traverseDMapWithKeyWithAdjust widget keyMap $ leftmost [postBuildPatch <$ pb, replace]
+          pb <- now
+          (dmap, _evt) <- traverseDMapWithKeyWithAdjust widget keyMap $ leftmost [nowPatch <$ pb, replace]
           liftIO $ dmap `H.shouldBe` keyMap
 
   session' "traverseIntMapWithKeyWithAdjust" $ do
@@ -1470,11 +1470,11 @@ tests withDebugging wdConfig caps _selenium = do
           liftIO $ writeChan chan $ PatchIntMap $ IntMap.singleton k $ Just v
           e <- findElemWithRetry (WD.ById $ textKeyInt k)
           checkItem e (textKeyInt k) v
-        postBuildPatch = PatchIntMap $ IntMap.fromList [(2, Nothing), (3, Just "trois"), (4, Just "four")]
+        nowPatch = PatchIntMap $ IntMap.fromList [(2, Nothing), (3, Just "trois"), (4, Just "four")]
     -- This must stay the first test of the session: see the note about 'xit' at the top of this file
-    it "keeps items patched at postBuild when their DOM updates run after switchover" $ runWD $ do
+    it "keeps items patched at build time when their DOM updates run after switchover" $ runWD $ do
       chan <- liftIO newChan
-      let expected = applyAlways postBuildPatch intMap
+      let expected = applyAlways nowPatch intMap
           preSwitchover = do
             xs <- getAndCheckInitialItems expected
             holdAnimationFrames
@@ -1482,15 +1482,15 @@ tests withDebugging wdConfig caps _selenium = do
           check xs = do
             releaseAnimationFrames
             -- DOM updates run in the order they were requested, so once this
-            -- one is visible, the ones requested at postBuild have run too
+            -- one is visible, the ones requested at build time have run too
             liftIO $ writeChan chan ()
             checkTextInId "flushed" "yes"
             checkInitialItems expected xs
             checkInitialItems expected =<< WD.findElems (WD.ByTag "li")
       testWidget' preSwitchover check $ void $ do
-        pb <- getPostBuild
+        pb <- now
         flushed <- triggerEventWithChan chan
-        _ <- traverseIntMapWithKeyWithAdjust widget intMap $ postBuildPatch <$ pb
+        _ <- traverseIntMapWithKeyWithAdjust widget intMap $ nowPatch <$ pb
         divId "flushed" $ dynText =<< holdDyn "no" ("yes" <$ flushed)
     xit "doesn't replace elements at switchover, can delete/update/insert" $ runWD $ do
       chan <- liftIO newChan
@@ -1503,18 +1503,18 @@ tests withDebugging wdConfig caps _selenium = do
       testWidget' preSwitchover check $ void $ do
         (im, _evt) <- traverseIntMapWithKeyWithAdjust widget intMap =<< triggerEventWithChan chan
         liftIO $ im `H.shouldBe` intMap
-    xit "handles postBuild correctly" $ runWD $ do
+    xit "handles now correctly" $ runWD $ do
       chan <- liftIO newChan
-      let preSwitchover = getAndCheckInitialItems $ applyAlways postBuildPatch intMap
+      let preSwitchover = getAndCheckInitialItems $ applyAlways nowPatch intMap
           check xs = do
-            withRetry $ checkInitialItems (applyAlways postBuildPatch intMap) xs
+            withRetry $ checkInitialItems (applyAlways nowPatch intMap) xs
             checkRemoval chan 1
             checkInsert chan 2 "deux"
             checkReplace chan 3 "trois"
       testWidget' preSwitchover check $ void $ do
-        pb <- getPostBuild
+        pb <- now
         replace <- triggerEventWithChan chan
-        (dmap, _evt) <- traverseIntMapWithKeyWithAdjust widget intMap $ leftmost [postBuildPatch <$ pb, replace]
+        (dmap, _evt) <- traverseIntMapWithKeyWithAdjust widget intMap $ leftmost [nowPatch <$ pb, replace]
         liftIO $ dmap `H.shouldBe` intMap
     xit "can delete/update/insert when built in prerender" $ runWD $ do
       chan <- liftIO newChan
@@ -1536,23 +1536,23 @@ tests withDebugging wdConfig caps _selenium = do
             checkReplace chan 2 "deux"
             checkInsert chan 4 "quatre"
       testWidget (pure ()) check $ void $ do
-        pb <- getPostBuild
+        pb <- now
         runWithReplace (pure ()) $ ffor pb $ \() -> void $ do
           (dmap, _evt) <- traverseIntMapWithKeyWithAdjust widget intMap =<< triggerEventWithChan chan
           liftIO $ dmap `H.shouldBe` intMap
     -- Should be fixed by prerender changes!
-    xit "handles postBuild correctly in prerender" $ runWD $ do
+    xit "handles now correctly in prerender" $ runWD $ do
       chan <- liftIO newChan
       let check = do
-            _ <- getAndCheckInitialItems $ applyAlways postBuildPatch intMap
+            _ <- getAndCheckInitialItems $ applyAlways nowPatch intMap
             checkRemoval chan 1
             checkInsert chan 2 "deux"
             checkReplace chan 3 "trois"
       testWidget (pure ()) check $ do
         replace <- triggerEventWithChan chan
         prerender_ (pure ()) $ void $ do
-          pb <- getPostBuild
-          (dmap, _evt) <- traverseIntMapWithKeyWithAdjust widget intMap $ leftmost [postBuildPatch <$ pb, replace]
+          pb <- now
+          (dmap, _evt) <- traverseIntMapWithKeyWithAdjust widget intMap $ leftmost [nowPatch <$ pb, replace]
           liftIO $ dmap `H.shouldBe` intMap
 
   session' "traverseDMapWithKeyWithAdjustWithMove" $ do
@@ -1603,10 +1603,10 @@ tests withDebugging wdConfig caps _selenium = do
 --            shouldContainText (T.strip $ T.unlines ["i11","i44"]) body
 --            liftIO $ writeChan chan (insertDMapKey (Key2_Int 2) 2) -- this step will fail if the above caused an exception, thus works as a proxy for detecting the exception given we can't catch it
 --            shouldContainText (T.strip $ T.unlines ["i11","i22","i44"]) body
-        -- Patch the collection at postBuild, hold the resulting DOM updates
+        -- Patch the collection at build time, hold the resulting DOM updates
         -- until after switchover, and check that the statically rendered
         -- items are neither replaced nor reordered when the updates run
-        postBuildSpec name initMap patch expectedItems = it name $ runWD $ do
+        buildTimePatchSpec name initMap patch expectedItems = it name $ runWD $ do
           chan <- liftIO newChan
           let expected = T.strip $ T.unlines expectedItems
               preSwitchover = do
@@ -1617,14 +1617,14 @@ tests withDebugging wdConfig caps _selenium = do
               check xs = do
                 releaseAnimationFrames
                 -- DOM updates run in the order they were requested, so once this
-                -- one is visible, the ones requested at postBuild have run too
+                -- one is visible, the ones requested at build time have run too
                 liftIO $ writeChan chan ()
                 checkTextInId "flushed" "yes"
                 xs' <- WD.findElems (WD.ByTag "li")
                 assertBool "Items were replaced or reordered" $ xs == xs'
                 shouldContainText expected =<< findElemWithRetry (WD.ByTag "ul")
           testWidget' preSwitchover check $ void $ do
-            pb <- getPostBuild
+            pb <- now
             flushed <- triggerEventWithChan chan
             _ <- el "ul" $ traverseDMapWithKeyWithAdjustWithMove widget initMap $ patch <$ pb
             divId "flushed" $ dynText =<< holdDyn "no" ("yes" <$ flushed)
@@ -1655,17 +1655,17 @@ tests withDebugging wdConfig caps _selenium = do
       testWidget (pure ()) check $ void $ do
         e <- triggerEventWithChan replace
         runWithReplace (pure ()) $ ffor e $ \() -> void $ do
-          pb <- getPostBuild
+          pb <- now
           performEvent_ $ liftIO (putMVar lock ()) <$ pb
           (dmap, _evt) <- traverseDMapWithKeyWithAdjustWithMove widget initMap =<< triggerEventWithChan chan
           liftIO $ assertEqual "DMap" initMap dmap
 
-    describe "patched at postBuild, with the DOM updates running after switchover" $ do
-      postBuildSpec "keeps an inserted item"
+    describe "patched at build time, with the DOM updates running after switchover" $ do
+      buildTimePatchSpec "keeps an inserted item"
         (DMap.fromList [Key2_Int 1 ==> 1, Key2_Int 3 ==> 3])
         (insertDMapKey (Key2_Int 2) 2)
         ["i11","i22","i33"]
-      postBuildSpec "keeps swapped items in their new order"
+      buildTimePatchSpec "keeps swapped items in their new order"
         (DMap.fromList [Key2_Int 1 ==> 1, Key2_Int 2 ==> 2, Key2_Int 3 ==> 3])
         (swapDMapKey (Key2_Int 1) (Key2_Int 3))
         ["i33","i22","i11"]
@@ -1833,7 +1833,7 @@ withRetry a = wait 300
 divId :: DomBuilder t m => Text -> m a -> m a
 divId i = elAttr "div" ("id" =: i)
 
-type TestWidget t m = (DomBuilder t m, MonadHold t m, PostBuild t m, Prerender t m, PerformEvent t m, TriggerEvent t m, MonadFix m, MonadIO (Performable m), MonadIO m)
+type TestWidget t m = (DomBuilder t m, MonadHold t m, Prerender t m, PerformEvent t m, TriggerEvent t m, MonadFix m, MonadIO (Performable m), MonadIO m)
 
 testWidgetStaticDebug
   :: Bool

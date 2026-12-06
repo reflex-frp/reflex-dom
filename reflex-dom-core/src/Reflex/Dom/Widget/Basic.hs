@@ -67,7 +67,6 @@ import Reflex.Dom.Builder.Class
 import Reflex.Dom.Class
 import Reflex.Dynamic
 import Reflex.Network
-import Reflex.PostBuild.Class
 import Reflex.Workflow
 
 import Control.Lens hiding (children, element)
@@ -109,29 +108,29 @@ text :: DomBuilder t m => Text -> m ()
 text t = void $ textNode $ def & textNodeConfig_initialContents .~ t
 
 {-# INLINABLE dynText #-}
-dynText :: forall t m. (PostBuild t m, DomBuilder t m) => Dynamic t Text -> m ()
+dynText :: forall t m. (MonadHold t m, DomBuilder t m) => Dynamic t Text -> m ()
 dynText t = do
-  postBuild <- getPostBuild
+  nowEvent <- now
   void $ textNode $ (def :: TextNodeConfig t) & textNodeConfig_setContents .~ leftmost
     [ updated t
-    , tag (current t) postBuild
+    , tag (current t) nowEvent
     ]
-  notReadyUntil postBuild
+  notReadyUntil nowEvent
 
 comment :: DomBuilder t m => Text -> m ()
 comment t = void $ commentNode $ def & commentNodeConfig_initialContents .~ t
 
 {-# INLINABLE dynComment #-}
-dynComment :: forall t m. (PostBuild t m, DomBuilder t m) => Dynamic t Text -> m ()
+dynComment :: forall t m. (MonadHold t m, DomBuilder t m) => Dynamic t Text -> m ()
 dynComment t = do
-  postBuild <- getPostBuild
+  nowEvent <- now
   void $ commentNode $ (def :: CommentNodeConfig t) & commentNodeConfig_setContents .~ leftmost
     [ updated t
-    , tag (current t) postBuild
+    , tag (current t) nowEvent
     ]
-  notReadyUntil postBuild
+  notReadyUntil nowEvent
 
-display :: (PostBuild t m, DomBuilder t m, Show a) => Dynamic t a -> m ()
+display :: (MonadHold t m, DomBuilder t m, Show a) => Dynamic t a -> m ()
 display = dynText . fmap (T.pack . show)
 
 button :: DomBuilder t m => Text -> m (Event t ())
@@ -142,14 +141,14 @@ button t = do
 --TODO: Should this be renamed to 'widgetView' for consistency with 'widgetHold'?
 -- | Given a Dynamic of widget-creating actions, create a widget that is recreated whenever the Dynamic updates.
 --   The returned Event occurs whenever the child widget is updated, which is
---   at post-build in addition to the times at which the input Dynamic is
+--   at the 'now' event in addition to the times at which the input Dynamic is
 --   updated, and its value is the result of running the widget.
 --   Note:  Often, the type @a@ is an 'Event', in which case the return value is an Event-of-Events that would typically be flattened (via 'switchHold').
-dyn :: (Adjustable t m, NotReady t m, PostBuild t m) => Dynamic t (m a) -> m (Event t a)
+dyn :: (Adjustable t m, NotReady t m, MonadHold t m) => Dynamic t (m a) -> m (Event t a)
 dyn = networkView
 
 -- | Like 'dyn' but discards result.
-dyn_ :: (Adjustable t m, NotReady t m, PostBuild t m) => Dynamic t (m a) -> m ()
+dyn_ :: (Adjustable t m, NotReady t m, MonadHold t m) => Dynamic t (m a) -> m ()
 dyn_ = void . dyn
 
 -- | Given an initial widget and an Event of widget-creating actions, create a widget that is recreated whenever the Event fires.
@@ -191,7 +190,7 @@ elClass elementTag c child = snd <$> elClass' elementTag c child
 -- >>> elClass "div" (constDyn ("class" =: "row")) (return ())
 -- <div class="row"></div>
 {-# INLINABLE elDynAttr #-}
-elDynAttr :: forall t m a. (DomBuilder t m, PostBuild t m) => Text -> Dynamic t (Map Text Text) -> m a -> m a
+elDynAttr :: forall t m a. (DomBuilder t m, MonadHold t m) => Text -> Dynamic t (Map Text Text) -> m a -> m a
 elDynAttr elementTag attrs child = snd <$> elDynAttr' elementTag attrs child
 
 -- | Create a DOM element with a Dynamic Class
@@ -199,7 +198,7 @@ elDynAttr elementTag attrs child = snd <$> elDynAttr' elementTag attrs child
 -- >>> elDynClass "div" (constDyn "row") (return ())
 -- <div class="row"></div>
 {-# INLINABLE elDynClass #-}
-elDynClass :: forall t m a. (DomBuilder t m, PostBuild t m) => Text -> Dynamic t Text -> m a -> m a
+elDynClass :: forall t m a. (DomBuilder t m, MonadHold t m) => Text -> Dynamic t Text -> m a -> m a
 elDynClass elementTag c child = snd <$> elDynClass' elementTag c child
 
 -- | Create a DOM element and return the element
@@ -225,37 +224,37 @@ elClass' elementTag c = elAttr' elementTag ("class" =: c)
 
 -- | Create a DOM element with Dynamic Attributes and return the element
 {-# INLINABLE elDynAttr' #-}
-elDynAttr' :: forall t m a. (DomBuilder t m, PostBuild t m) => Text -> Dynamic t (Map Text Text) -> m a -> m (Element EventResult (DomBuilderSpace m) t, a)
+elDynAttr' :: forall t m a. (DomBuilder t m, MonadHold t m) => Text -> Dynamic t (Map Text Text) -> m a -> m (Element EventResult (DomBuilderSpace m) t, a)
 elDynAttr' = elDynAttrNS' Nothing
 
 -- | Create a DOM element with a Dynamic class and return the element
 {-# INLINABLE elDynClass' #-}
-elDynClass' :: forall t m a. (DomBuilder t m, PostBuild t m) => Text -> Dynamic t Text -> m a -> m (Element EventResult (DomBuilderSpace m) t, a)
+elDynClass' :: forall t m a. (DomBuilder t m, MonadHold t m) => Text -> Dynamic t Text -> m a -> m (Element EventResult (DomBuilderSpace m) t, a)
 elDynClass' elementTag c = elDynAttr' elementTag (fmap ("class" =:) c)
 
 {-# INLINABLE elDynAttrNS' #-}
-elDynAttrNS' :: forall t m a. (DomBuilder t m, PostBuild t m) => Maybe Text -> Text -> Dynamic t (Map Text Text) -> m a -> m (Element EventResult (DomBuilderSpace m) t, a)
+elDynAttrNS' :: forall t m a. (DomBuilder t m, MonadHold t m) => Maybe Text -> Text -> Dynamic t (Map Text Text) -> m a -> m (Element EventResult (DomBuilderSpace m) t, a)
 elDynAttrNS' mns elementTag attrs child = do
   modifyAttrs <- dynamicAttributesToModifyAttributes attrs
   let cfg = def
         & elementConfig_namespace .~ mns
         & modifyAttributes .~ fmapCheap mapKeysToAttributeName modifyAttrs
   result <- element elementTag cfg child
-  postBuild <- getPostBuild
-  notReadyUntil postBuild
+  nowEvent <- now
+  notReadyUntil nowEvent
   return result
 
 {-# INLINABLE elDynAttrNS #-}
-elDynAttrNS :: forall t m a. (DomBuilder t m, PostBuild t m) => Maybe Text -> Text -> Dynamic t (Map Text Text) -> m a -> m a
+elDynAttrNS :: forall t m a. (DomBuilder t m, MonadHold t m) => Maybe Text -> Text -> Dynamic t (Map Text Text) -> m a -> m a
 elDynAttrNS mns elementTag attrs child = fmap snd $ elDynAttrNS' mns elementTag attrs child
 
-dynamicAttributesToModifyAttributes :: (Ord k, PostBuild t m) => Dynamic t (Map k Text) -> m (Event t (Map k (Maybe Text)))
+dynamicAttributesToModifyAttributes :: (Reflex t, Ord k, MonadHold t m) => Dynamic t (Map k Text) -> m (Event t (Map k (Maybe Text)))
 dynamicAttributesToModifyAttributes = dynamicAttributesToModifyAttributesWithInitial mempty
 
-dynamicAttributesToModifyAttributesWithInitial :: (Ord k, PostBuild t m) => Map k Text -> Dynamic t (Map k Text) -> m (Event t (Map k (Maybe Text)))
+dynamicAttributesToModifyAttributesWithInitial :: (Reflex t, Ord k, MonadHold t m) => Map k Text -> Dynamic t (Map k Text) -> m (Event t (Map k (Maybe Text)))
 dynamicAttributesToModifyAttributesWithInitial attrs0 d = do
-  postBuild <- getPostBuild
-  let modificationsNeeded = flip push (align postBuild $ updated d) $ \x -> do
+  nowEvent <- now
+  let modificationsNeeded = flip push (align nowEvent $ updated d) $ \x -> do
         p <- case x of
           This () -> do
             new <- sample $ current d
@@ -292,7 +291,7 @@ blank = return ()
 
 -- TODO: Move to an example project.
 -- | A widget to display a table with static columns and dynamic rows.
-tableDynAttr :: forall t m r k v. (Ord k, Eq r, DomBuilder t m, MonadHold t m, PostBuild t m, MonadFix m)
+tableDynAttr :: forall t m r k v. (Ord k, Eq r, DomBuilder t m, MonadHold t m, MonadFix m)
   => Text                                   -- ^ Class applied to <table> element
   -> [(Text, k -> Dynamic t r -> m v)]      -- ^ Columns of (header, row key -> row value -> child widget)
   -> Dynamic t (Map k r)                      -- ^ Map from row key to row value
@@ -311,7 +310,7 @@ tableDynAttr klass cols dRows rowAttrs = elAttr "div" (Map.singleton "style" "zo
 -- | A widget to construct a tabbed view that shows only one of its child widgets at a time.
 --   Creates a header bar containing a <ul> with one <li> per child; clicking a <li> displays
 --   the corresponding child and hides all others.
-tabDisplay :: forall t m k. (MonadFix m, DomBuilder t m, MonadHold t m, PostBuild t m, Ord k)
+tabDisplay :: forall t m k. (MonadFix m, DomBuilder t m, MonadHold t m, Ord k)
   => Text               -- ^ Class applied to <ul> element
   -> Text               -- ^ Class applied to currently active <li> element
   -> Map k (Text, m ()) -- ^ Map from (arbitrary) key to (tab label, child widget)

@@ -14,7 +14,6 @@ import Reflex.Dom.Builder.Immediate
 import Reflex.Dom.Class
 import Reflex.Dom.Widget.Basic
 import Reflex.PerformEvent.Class
-import Reflex.PostBuild.Class
 import Reflex.TriggerEvent.Class
 
 import Control.Monad.Fix
@@ -36,16 +35,16 @@ import qualified GHCJS.DOM.Types as DOM
 -- This function can cause strange scrollbars to appear in some circumstances.
 -- These can be hidden with pseudo selectors, for example, in webkit browsers:
 -- .wrapper *::-webkit-scrollbar { width: 0px; background: transparent; }
-resizeDetector :: (MonadJSM m, DomBuilder t m, PostBuild t m, TriggerEvent t m, PerformEvent t m, MonadHold t m, DomBuilderSpace m ~ GhcjsDomSpace, MonadJSM (Performable m), MonadFix m) => m a -> m (Event t (Maybe Double, Maybe Double), a)
+resizeDetector :: (MonadJSM m, DomBuilder t m, MonadHold t m, TriggerEvent t m, PerformEvent t m, DomBuilderSpace m ~ GhcjsDomSpace, MonadJSM (Performable m), MonadFix m) => m a -> m (Event t (Maybe Double, Maybe Double), a)
 resizeDetector = resizeDetectorWithStyle ""
 
-resizeDetectorWithStyle :: (MonadJSM m, DomBuilder t m, PostBuild t m, TriggerEvent t m, PerformEvent t m, MonadHold t m, DomBuilderSpace m ~ GhcjsDomSpace, MonadJSM (Performable m), MonadFix m)
+resizeDetectorWithStyle :: (MonadJSM m, DomBuilder t m, MonadHold t m, TriggerEvent t m, PerformEvent t m, DomBuilderSpace m ~ GhcjsDomSpace, MonadJSM (Performable m), MonadFix m)
   => Text -- ^ A css style string. Warning: It should not contain the "position" style attribute.
   -> m a -- ^ The embedded widget
   -> m (Event t (Maybe Double, Maybe Double), a) -- ^ An 'Event' that fires on resize, and the result of the embedded widget
 resizeDetectorWithStyle styleString = resizeDetectorWithAttrs ("style" =: styleString)
 
-resizeDetectorWithAttrs :: (MonadJSM m, DomBuilder t m, PostBuild t m, TriggerEvent t m, PerformEvent t m, MonadHold t m, DomBuilderSpace m ~ GhcjsDomSpace, MonadJSM (Performable m), MonadFix m)
+resizeDetectorWithAttrs :: (MonadJSM m, DomBuilder t m, MonadHold t m, TriggerEvent t m, PerformEvent t m, DomBuilderSpace m ~ GhcjsDomSpace, MonadJSM (Performable m), MonadFix m)
   => Map Text Text -- ^ A map of attributes. Warning: It should not modify the "position" style attribute.
   -> m a -- ^ The embedded widget
   -> m (Event t (Maybe Double, Maybe Double), a) -- ^ An 'Event' that fires on resize, and the result of the embedded widget
@@ -84,10 +83,10 @@ resizeDetectorWithAttrs attrs w = do
         if ds == (Just pow, Just poh)
           then return Nothing
           else fmap Just reset
-  pb <- delay 0 =<< getPostBuild
+  start <- delay 0 =<< now
   expandScroll <- wrapDomEvent (DOM.uncheckedCastTo DOM.HTMLElement $ _element_raw expand) (`on` Events.scroll) $ return ()
   shrinkScroll <- wrapDomEvent (DOM.uncheckedCastTo DOM.HTMLElement $ _element_raw shrink) (`on` Events.scroll) $ return ()
-  size0 <- performEvent $ fmap (const $ liftJSM reset) pb
+  size0 <- performEvent $ fmap (const $ liftJSM reset) start
   rec resize <- performEventAsync $ fmap (\d cb -> (liftIO . cb) =<< liftJSM (resetIfChanged d)) $ tag (current dimensions) $ leftmost [expandScroll, shrinkScroll]
       dimensions <- holdDyn (Nothing, Nothing) $ leftmost [ size0, fmapMaybe id resize ]
   return (updated dimensions, w')
