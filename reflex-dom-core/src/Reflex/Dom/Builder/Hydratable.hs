@@ -77,10 +77,6 @@ instance Adjustable t m => Adjustable t (HydratableT m) where
   traverseDMapWithKeyWithAdjustWithMove f dm0 dm' = HydratableT $ traverseDMapWithKeyWithAdjustWithMove (\k v -> runHydratableT $ f k v) (coerce dm0) (coerceEvent dm')
   traverseIntMapWithKeyWithAdjust f m0 m' = HydratableT $ traverseIntMapWithKeyWithAdjust (\k v -> runHydratableT $ f k v) (coerce m0) (coerceEvent m')
 
-instance NotReady t m => NotReady t (HydratableT m) where
-  notReadyUntil = lift . notReadyUntil
-  notReady = lift notReady
-
 instance DomBuilder t m => DomBuilder t (HydratableT m) where
   type DomBuilderSpace (HydratableT m) = DomBuilderSpace m
   element t cfg = lift . element t (makeHydratable cfg) . runHydratableT

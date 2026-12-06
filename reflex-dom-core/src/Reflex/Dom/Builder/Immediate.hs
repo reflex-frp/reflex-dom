@@ -353,6 +353,7 @@ newtype DomRenderHookT t m a = DomRenderHookT { unDomRenderHookT :: RequesterT t
 #if MIN_VERSION_base(4,9,1)
            , MonadAsyncException
 #endif
+           , MonadSample t, MonadHold t
            )
 
 {-# INLINABLE runDomRenderHookT #-}
@@ -445,14 +446,6 @@ getPreviousNode = HydrationRunnerT $ gets _hydrationState_previousNode
 {-# INLINABLE setPreviousNode #-}
 setPreviousNode :: Monad m => Maybe DOM.Node -> HydrationRunnerT t m ()
 setPreviousNode n = HydrationRunnerT $ modify' (\hs -> hs { _hydrationState_previousNode = n })
-
-{-# INLINABLE askUnreadyChildren #-}
-askUnreadyChildren :: Monad m => HydrationDomBuilderT s t m (IORef Word)
-askUnreadyChildren = HydrationDomBuilderT $ asks _hydrationDomBuilderEnv_unreadyChildren
-
-{-# INLINABLE askCommitAction #-}
-askCommitAction :: Monad m => HydrationDomBuilderT s t m (JSM ())
-askCommitAction = HydrationDomBuilderT $ asks _hydrationDomBuilderEnv_commitAction
 
 {-# INLINABLE getHydrationMode #-}
 getHydrationMode :: MonadIO m => HydrationDomBuilderT s t m HydrationMode
@@ -1427,22 +1420,6 @@ skipToReplaceStart = skipToAndReplaceComment "replace-start" =<< liftIO (newIORe
 skipToReplaceEnd :: (MonadJSM m, MonadFix m, Adjustable t m, RawDocument (DomBuilderSpace (HydrationDomBuilderT s t m)) ~ Document) => IORef (Maybe Text) -> HydrationDomBuilderT s t m (HydrationRunnerT t m (), IORef DOM.Text)
 skipToReplaceEnd key = fmap (\(m,e,_) -> (m,e)) $ skipToAndReplaceComment "replace-end" key
 
-instance SupportsHydrationDomBuilder t m => NotReady t (HydrationDomBuilderT s t m) where
-  notReadyUntil e = do
-    eOnce <- headE e
-    unreadyChildren <- askUnreadyChildren
-    commitAction <- askCommitAction
-    liftIO $ modifyIORef' unreadyChildren succ
-    let ready = do
-          old <- liftIO $ readIORef unreadyChildren
-          let new = pred old
-          liftIO $ writeIORef unreadyChildren $! new
-          when (new == 0) commitAction
-    requestDomAction_ $ ready <$ eOnce
-  notReady = do
-    unreadyChildren <- askUnreadyChildren
-    liftIO $ modifyIORef' unreadyChildren succ
-
 data HydrationDomSpace
 
 instance DomSpace HydrationDomSpace where
@@ -1631,23 +1608,21 @@ instance (Adjustable t m, MonadJSM m, MonadHold t m, MonadFix m, RawDocument (Do
             , _hydrationDomBuilderEnv_parent = Left p'
             , _hydrationDomBuilderEnv_delayed = delayed
             }
-      dom <- case h of
-        HydrationMode_Hydrating -> liftIO $ readIORef delayed
-        HydrationMode_Immediate -> pure $ pure ()
-      uc <- liftIO $ readIORef unreadyChildren
-      let commitActionToRunNow = if uc == 0
-            then Just $ commitAction
-            else Nothing -- A child will run it when unreadyChildren is decremented to 0
-          actions = case h of
-            HydrationMode_Hydrating -> Left dom
-            HydrationMode_Immediate -> Right commitActionToRunNow
-      return (actions, result)
-    let (hydrate', commitAction) = fanEither $ fmap fst child'
+      hydrationStep <- case h of
+        HydrationMode_Hydrating -> Just <$> liftIO (readIORef delayed)
+        HydrationMode_Immediate -> do
+          -- DOM actions run in the order they are requested, so requesting the
+          -- splice here, after the content's own actions such as dynText's
+          -- setNodeValue, populates the fragment before it is attached.
+          nowEvent <- now
+          requestDomAction_ $ commitAction <$ nowEvent
+          pure Nothing
+      return (hydrationStep, result)
+    let hydrate' = fmapMaybe fst child'
     addHydrationStepWithSetup (hold hydrate0 hydrate') $ \contents -> do
       hydrateStart
       join $ sample contents
       hydrateEnd
-    requestDomAction_ $ fmapMaybe id commitAction
     return (result0, snd <$> child')
 
   {-# INLINABLE traverseIntMapWithKeyWithAdjust #-}

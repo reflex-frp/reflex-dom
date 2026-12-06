@@ -245,10 +245,6 @@ hoistDMapWithKeyWithAdjust base mapPatch f dm0 dm' = do
       sample o
   return (result0, result')
 
-instance SupportsStaticDomBuilder t m => NotReady t (StaticDomBuilderT t m) where
-  notReadyUntil _ = pure ()
-  notReady = pure ()
-
 -- TODO: the uses of illegal lenses in this instance causes it to be somewhat less efficient than it can be. replacing them with explicit cases to get the underlying Maybe Event and working with those is ideal.
 instance SupportsStaticDomBuilder t m => DomBuilder t (StaticDomBuilderT t m) where
   type DomBuilderSpace (StaticDomBuilderT t m) = StaticDomSpace

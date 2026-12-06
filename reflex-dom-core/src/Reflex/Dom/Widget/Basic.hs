@@ -115,7 +115,6 @@ dynText t = do
     [ updated t
     , tag (current t) nowEvent
     ]
-  notReadyUntil nowEvent
 
 comment :: DomBuilder t m => Text -> m ()
 comment t = void $ commentNode $ def & commentNodeConfig_initialContents .~ t
@@ -128,7 +127,6 @@ dynComment t = do
     [ updated t
     , tag (current t) nowEvent
     ]
-  notReadyUntil nowEvent
 
 display :: (MonadHold t m, DomBuilder t m, Show a) => Dynamic t a -> m ()
 display = dynText . fmap (T.pack . show)
@@ -144,11 +142,11 @@ button t = do
 --   at the 'now' event in addition to the times at which the input Dynamic is
 --   updated, and its value is the result of running the widget.
 --   Note:  Often, the type @a@ is an 'Event', in which case the return value is an Event-of-Events that would typically be flattened (via 'switchHold').
-dyn :: (Adjustable t m, NotReady t m, MonadHold t m) => Dynamic t (m a) -> m (Event t a)
+dyn :: (Adjustable t m, MonadHold t m) => Dynamic t (m a) -> m (Event t a)
 dyn = networkView
 
 -- | Like 'dyn' but discards result.
-dyn_ :: (Adjustable t m, NotReady t m, MonadHold t m) => Dynamic t (m a) -> m ()
+dyn_ :: (Adjustable t m, MonadHold t m) => Dynamic t (m a) -> m ()
 dyn_ = void . dyn
 
 -- | Given an initial widget and an Event of widget-creating actions, create a widget that is recreated whenever the Event fires.
@@ -239,10 +237,7 @@ elDynAttrNS' mns elementTag attrs child = do
   let cfg = def
         & elementConfig_namespace .~ mns
         & modifyAttributes .~ fmapCheap mapKeysToAttributeName modifyAttrs
-  result <- element elementTag cfg child
-  nowEvent <- now
-  notReadyUntil nowEvent
-  return result
+  element elementTag cfg child
 
 {-# INLINABLE elDynAttrNS #-}
 elDynAttrNS :: forall t m a. (DomBuilder t m, MonadHold t m) => Maybe Text -> Text -> Dynamic t (Map Text Text) -> m a -> m a
