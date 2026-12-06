@@ -71,7 +71,6 @@ module Reflex.Dom.Builder.Immediate
   , SupportsHydrationDomBuilder
   , collectUpTo
   , collectUpToGivenParent
-  , EventFilterTriggerRef (..)
   , wrap
   , elementInternal
   , HydrationDomSpace
@@ -543,23 +542,24 @@ collectUpToGivenParent currentParent s e = do
   extractUpTo df s e
   return df
 
-newtype EventFilterTriggerRef t er (en :: EventTag) = EventFilterTriggerRef (IORef (Maybe (EventTrigger t (er en))))
-
--- | This 'wrap' is only partial: it doesn't create the 'EventSelector' itself
+-- | Apply the element's attribute modifications and install a listener for
+-- each event name with a filter. The listener runs whether or not the event
+-- has subscribers, since the filter can prevent the default action or stop
+-- propagation.
 {-# INLINE wrap #-}
 wrap
   :: forall s m er t. (MonadJSM m, DomRenderHook t m, EventSpec s ~ GhcjsEventSpec)
   => Chan [DSum (EventTrigger t) TriggerInvocation]
+  -> TriggerSelector t (WrapArg er EventName)
   -> DOM.Element
   -> RawElementConfig er t s
-  -> m (DMap EventName (EventFilterTriggerRef t er))
-wrap events e cfg = do
+  -> m ()
+wrap events triggers e cfg = do
   forM_ (_rawElementConfig_modifyAttributes cfg) $ \modifyAttrs -> requestDomAction_ $ ffor modifyAttrs $ imapM_ $ \(AttributeName mAttrNamespace n) mv -> case mAttrNamespace of
     Nothing -> maybe (removeAttribute e n) (setAttribute e n) mv
     Just ns -> maybe (removeAttributeNS e (Just ns) n) (setAttributeNS e (Just ns) n) mv
-  eventTriggerRefs :: DMap EventName (EventFilterTriggerRef t er) <- liftJSM $ fmap DMap.fromList $ forM (DMap.toList $ _ghcjsEventSpec_filters $ _rawElementConfig_eventSpec cfg) $ \(en :=> GhcjsEventFilter f) -> do
-    triggerRef <- liftIO $ newIORef Nothing
-    _ <- elementOnEventName en e $ do --TODO: Something safer than this cast
+  liftJSM $ forM_ (DMap.toList $ _ghcjsEventSpec_filters $ _rawElementConfig_eventSpec cfg) $ \(en :=> GhcjsEventFilter f) ->
+    void $ elementOnEventName en e $ do --TODO: Something safer than this cast
       evt <- DOM.event
       (flags, k) <- liftJSM $ f $ GhcjsDomEvent evt
       when (_eventFlags_preventDefault flags) $ withIsEvent en DOM.preventDefault
@@ -568,22 +568,22 @@ wrap events e cfg = do
         Propagation_Stop -> withIsEvent en DOM.stopPropagation
         Propagation_StopImmediate -> withIsEvent en DOM.stopImmediatePropagation
       mv <- liftJSM k --TODO: Only do this when the event is subscribed
-      liftIO $ forM_ mv $ \v -> readIORef triggerRef >>= mapM_ (\trigger -> writeChan events [trigger :=> TriggerInvocation v (return ())])
-    return $ en :=> EventFilterTriggerRef triggerRef
-  return eventTriggerRefs
+      liftIO $ forM_ mv $ \v -> writeChan events [selectTrigger triggers (WrapArg en) :=> TriggerInvocation v (return ())]
 
 {-# SPECIALIZE wrap
   :: Chan [DSum (EventTrigger DomTimeline) TriggerInvocation]
+  -> TriggerSelector DomTimeline (WrapArg er EventName)
   -> DOM.Element
   -> RawElementConfig er DomTimeline HydrationDomSpace
-  -> HydrationDomBuilderT HydrationDomSpace DomTimeline HydrationM (DMap EventName (EventFilterTriggerRef DomTimeline er))
+  -> HydrationDomBuilderT HydrationDomSpace DomTimeline HydrationM ()
   #-}
 
 {-# SPECIALIZE wrap
   :: Chan [DSum (EventTrigger DomTimeline) TriggerInvocation]
+  -> TriggerSelector DomTimeline (WrapArg er EventName)
   -> DOM.Element
   -> RawElementConfig er DomTimeline GhcjsDomSpace
-  -> HydrationDomBuilderT GhcjsDomSpace DomTimeline HydrationM (DMap EventName (EventFilterTriggerRef DomTimeline er))
+  -> HydrationDomBuilderT GhcjsDomSpace DomTimeline HydrationM ()
   #-}
 
 {-# INLINE triggerBody #-}
@@ -592,17 +592,14 @@ triggerBody
   => DOM.JSContextRef
   -> RawElementConfig er t s
   -> Chan [DSum (EventTrigger t) TriggerInvocation]
-  -> DMap EventName (EventFilterTriggerRef t er)
   -> DOM.Element
   -> WrapArg er EventName x
   -> EventTrigger t x
   -> IO (IO ())
-triggerBody ctx cfg events eventTriggerRefs e (WrapArg en) t = case DMap.lookup en eventTriggerRefs of
-  Just (EventFilterTriggerRef r) -> do
-    writeIORef r $ Just t
-    return $ do
-      writeIORef r Nothing
-  Nothing -> (`runJSM` ctx) <$> (`runJSM` ctx) (elementOnEventName en e $ do
+triggerBody ctx cfg events e (WrapArg en) t
+  -- 'wrap' installed a listener for this name that lives as long as the element
+  | DMap.member en filters = pure (pure ())
+  | otherwise = (`runJSM` ctx) <$> (`runJSM` ctx) (elementOnEventName en e $ do
     evt <- DOM.event
     mv <- lift $ unGhcjsEventHandler handler (en, GhcjsDomEvent evt)
     case mv of
@@ -613,12 +610,12 @@ triggerBody ctx cfg events eventTriggerRefs e (WrapArg en) t = case DMap.lookup 
     -- retain the entire cfg, which can cause a cyclic dependency that the GC won't be able to clean up
     handler :: GhcjsEventHandler er
     !handler = _ghcjsEventSpec_handler $ _rawElementConfig_eventSpec cfg
+    !filters = _ghcjsEventSpec_filters $ _rawElementConfig_eventSpec cfg
 
 {-# SPECIALIZE triggerBody
   :: DOM.JSContextRef
   -> RawElementConfig er DomTimeline HydrationDomSpace
   -> Chan [DSum (EventTrigger DomTimeline) TriggerInvocation]
-  -> DMap EventName (EventFilterTriggerRef DomTimeline er)
   -> DOM.Element
   -> WrapArg er EventName x
   -> EventTrigger DomTimeline x
@@ -629,7 +626,6 @@ triggerBody ctx cfg events eventTriggerRefs e (WrapArg en) t = case DMap.lookup 
   :: DOM.JSContextRef
   -> RawElementConfig er DomTimeline GhcjsDomSpace
   -> Chan [DSum (EventTrigger DomTimeline) TriggerInvocation]
-  -> DMap EventName (EventFilterTriggerRef DomTimeline er)
   -> DOM.Element
   -> WrapArg er EventName x
   -> EventTrigger DomTimeline x
@@ -727,8 +723,8 @@ elementImmediate elementTag cfg child = do
   -- Run the child builder with updated parent and previous sibling references
   result <- localEnv (\env -> env { _hydrationDomBuilderEnv_parent = Left $ toNode e }) child
   let rawCfg = extractRawElementConfig cfg
-  eventTriggerRefs <- wrap events e rawCfg
-  (es, _) <- newFanEventWithTrigger $ triggerBody ctx rawCfg events eventTriggerRefs e
+  (es, triggers) <- newFanEventWithTrigger $ triggerBody ctx rawCfg events e
+  wrap events triggers e rawCfg
   return (Element es e, result)
 
 {-# SPECIALIZE elementImmediate
@@ -812,7 +808,7 @@ hydrateElement elementTag cfg child = do
         , _hydrationDomBuilderEnv_delayed = childDelayedRef
         }
   result <- HydrationDomBuilderT $ lift $ runReaderT (unHydrationDomBuilderT child) env'
-  wrapResult <- liftIO newEmptyMVar
+  hydratedElement <- liftIO newEmptyMVar
   let -- Determine if we should skip an element. We currently skip elements for
       -- two reasons:
       -- 1) it was not produced by a static builder which supports hydration
@@ -825,6 +821,25 @@ hydrateElement elementTag cfg child = do
   childDom <- liftIO $ readIORef childDelayedRef
   let rawCfg = extractRawElementConfig cfg
   doc <- askDocument
+  -- We need the EventSelector to switch to the real event handler after activation
+  (es, triggers) <- newFanEventWithTrigger $ \(WrapArg en) t -> do
+    cleanup <- newEmptyMVar
+    threadId <- forkIO $ do
+      -- Wait for the hydration step to find the element
+      e <- readMVar hydratedElement
+      bracketOnError
+        -- Run the setup, acquiring the cleanup action
+        (triggerBody ctx rawCfg events e (WrapArg en) t)
+        -- Run the cleanup, if we have it - but only when an exception is
+        -- raised (we might get killed between acquiring the cleanup action
+        -- from 'triggerBody' and putting it in the MVar)
+        id
+        -- Try to put this action into the cleanup MVar
+        (putMVar cleanup)
+    pure $ do
+      tryReadMVar cleanup >>= \case
+        Nothing -> killThread threadId
+        Just c -> c
   addHydrationStep $ do
     parent <- askParent
     lastHydrationNode <- getPreviousNode
@@ -854,29 +869,9 @@ hydrateElement elementTag cfg child = do
     -- Update the parent node used by the children
     liftIO $ writeIORef parentRef $ toNode e
     liftIO $ writeIORef e' e
-    -- Setup events, store the result so we can wait on it later
-    refs <- wrap events e rawCfg
-    liftIO $ putMVar wrapResult (e, refs)
+    wrap events triggers e rawCfg
+    liftIO $ putMVar hydratedElement e
     localRunner childDom Nothing $ toNode e
-  -- We need the EventSelector to switch to the real event handler after activation
-  (es, _) <- newFanEventWithTrigger $ \(WrapArg en) t -> do
-    cleanup <- newEmptyMVar
-    threadId <- forkIO $ do
-      -- Wait on the data we need from the delayed action
-      (e, eventTriggerRefs) <- readMVar wrapResult
-      bracketOnError
-        -- Run the setup, acquiring the cleanup action
-        (triggerBody ctx rawCfg events eventTriggerRefs e (WrapArg en) t)
-        -- Run the cleanup, if we have it - but only when an exception is
-        -- raised (we might get killed between acquiring the cleanup action
-        -- from 'triggerBody' and putting it in the MVar)
-        id
-        -- Try to put this action into the cleanup MVar
-        (putMVar cleanup)
-    pure $ do
-      tryReadMVar cleanup >>= \case
-        Nothing -> killThread threadId
-        Just c -> c
   return ((Element es (), result), e')
 
 {-# SPECIALIZE hydrateElement
@@ -1462,8 +1457,8 @@ instance SupportsHydrationDomBuilder t m => DomBuilder t (HydrationDomBuilderT G
   wrapRawElement e rawCfg = do
     events <- askEvents
     ctx <- askJSM
-    eventTriggerRefs <- wrap events e rawCfg
-    (es, _) <- newFanEventWithTrigger $ triggerBody ctx rawCfg events eventTriggerRefs e
+    (es, triggers) <- newFanEventWithTrigger $ triggerBody ctx rawCfg events e
+    wrap events triggers e rawCfg
     pure $ Element es e
 
 data FragmentState
