@@ -28,3 +28,15 @@ source-repository-package
   tag: 2152422657602dc29c89140cebd3d7fae080acf1
   subdir: jsaddle-warp
   post-checkout-command: npm ci --ignore-scripts --prefix jsaddle-warp/node-client
+
+-- patch 0.0.9.0 is not on Hackage yet
+source-repository-package
+  type: git
+  location: https://github.com/reflex-frp/patch.git
+  tag: 2a0771d096c664f54ba5587eaed4f12ff95b778b
+
+-- reflex 0.11 is unreleased; this is the head of alns/fix-triggering-and-hosts, based on develop
+source-repository-package
+  type: git
+  location: https://github.com/reflex-frp/reflex.git
+  tag: aea2832c3570c5dd0b64317cca9927eed63effb1
