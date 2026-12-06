@@ -89,10 +89,8 @@ instance MonadSubscribeEvent t m => MonadSubscribeEvent t (WithJSContextSingleto
 
 instance MonadReflexHost t m => MonadReflexHost t (WithJSContextSingleton x m) where
   type ReadPhase (WithJSContextSingleton x m) = ReadPhase m
-  {-# INLINABLE fireEventsAndRead #-}
-  fireEventsAndRead dm a = lift $ fireEventsAndRead dm a
-  {-# INLINABLE runHostFrame #-}
-  runHostFrame = lift . runHostFrame
+  {-# INLINABLE hostFrameAndRead #-}
+  hostFrameAndRead frame triggers readPhase = lift $ hostFrameAndRead frame triggers readPhase
 
 instance MonadSample t m => MonadSample t (WithJSContextSingleton x m) where
   {-# INLINABLE sample #-}

@@ -20,7 +20,6 @@ import Reflex.Adjustable.Class
 import Reflex.Class
 import Reflex.Dom.Builder.Immediate
 import Reflex.Dom.Class
-import Reflex.Host.Class
 import Reflex.PerformEvent.Base
 import Reflex.PostBuild.Base
 import Reflex.Spider (Global, Spider, SpiderHost, runSpiderHost)
@@ -34,7 +33,6 @@ import Control.Concurrent
 import Control.Lens
 import Control.Monad
 import Control.Monad.Reader
-import Control.Monad.Ref
 import Data.ByteString (ByteString)
 import Data.Dependent.Sum (DSum (..))
 import Data.Foldable (for_)
@@ -90,7 +88,7 @@ attachHydrationWidget
     -> IORef HydrationMode
     -> Maybe (IORef [(Node, HydrationRunnerT DomTimeline (DomCoreWidget ()) ())])
     -> EventChannel
-    -> PerformEventT DomTimeline DomHost (a, IORef (Maybe (EventTrigger DomTimeline ())))
+    -> PerformEventT DomTimeline DomHost a
      )
   -> IO (a, FireCommand DomTimeline DomHost)
 attachHydrationWidget = attachHydrationWidgetWithFailure (pure ())
@@ -104,7 +102,7 @@ attachHydrationWidgetWithFailure
     -> IORef HydrationMode
     -> Maybe (IORef [(Node, HydrationRunnerT DomTimeline (DomCoreWidget ()) ())])
     -> EventChannel
-    -> PerformEventT DomTimeline DomHost (a, IORef (Maybe (EventTrigger DomTimeline ())))
+    -> PerformEventT DomTimeline DomHost a
      )
   -> IO (a, FireCommand DomTimeline DomHost)
 attachHydrationWidgetWithFailure onFailure switchoverAction jsSing w = do
@@ -113,18 +111,16 @@ attachHydrationWidgetWithFailure onFailure switchoverAction jsSing w = do
   events <- newChan
   runDomHost $ flip runTriggerEventT events $ mdo
     (syncEvent, fireSync) <- newTriggerEvent
-    ((result, postBuildTriggerRef), fc@(FireCommand fire)) <- lift $ hostPerformEventT $ do
+    (result, fc) <- lift $ hostPerformEventT $ do
       a <- w syncEvent hydrationMode (Just rootNodesRef) events
       _ <- runWithReplace (return ()) $ delayedAction <$ syncEvent
       pure a
-    mPostBuildTrigger <- readRef postBuildTriggerRef
-    lift $ forM_ mPostBuildTrigger $ \postBuildTrigger -> fire [postBuildTrigger :=> Identity ()] $ return ()
     liftIO $ fireSync ()
     rootNodes <- liftIO $ readIORef rootNodesRef
     let delayedAction = do
           for_ (reverse rootNodes) $ \(rootNode, runner) -> do
             let hydrate = runHydrationRunnerTWithFailure runner onFailure Nothing rootNode events
-            void $ runWithJSContextSingleton (runPostBuildT hydrate never) jsSing
+            void $ runWithJSContextSingleton (runPostBuildT hydrate) jsSing
           liftIO $ writeIORef hydrationMode HydrationMode_Immediate
           runWithJSContextSingleton (DOM.liftJSM switchoverAction) jsSing
     pure (result, fc)
@@ -160,7 +156,6 @@ runHydrationWidgetWithHeadAndBodyWithFailure onFailure switchoverAction app = wi
   headElement <- getHeadUnchecked globalDoc
   bodyElement <- getBodyUnchecked globalDoc
   (events, fc) <- liftIO . attachHydrationWidgetWithFailure onFailure switchoverAction jsSing $ \switchover hydrationMode hydrationResult events -> do
-    (postBuild, postBuildTriggerRef) <- newEventWithTriggerRef
     let hydrateDom :: DOM.Node -> HydrationWidget () c -> FloatingWidget () c
         hydrateDom n w = do
           delayed <- liftIO $ newIORef $ pure ()
@@ -180,8 +175,8 @@ runHydrationWidgetWithHeadAndBodyWithFailure onFailure switchoverAction app = wi
               res <- liftIO $ readIORef delayed
               liftIO $ modifyIORef' hr ((n, res) :)
             pure a
-    runWithJSContextSingleton (runPostBuildT (runTriggerEventT (app (hydrateDom $ toNode headElement) (hydrateDom $ toNode bodyElement)) events) postBuild) jsSing
-    return (events, postBuildTriggerRef)
+    runWithJSContextSingleton (runPostBuildT (runTriggerEventT (app (hydrateDom $ toNode headElement) (hydrateDom $ toNode bodyElement)) events)) jsSing
+    return events
   liftIO $ processAsyncEvents events fc
 
 {-# INLINE mainWidget #-}
@@ -255,7 +250,6 @@ runImmediateWidgetWithHeadAndBody app = withJSContextSingletonMono $ \jsSing -> 
   headFragment <- createDocumentFragment globalDoc
   bodyFragment <- createDocumentFragment globalDoc
   (events, fc) <- liftIO . attachImmediateWidget $ \hydrationMode events -> do
-    (postBuild, postBuildTriggerRef) <- newEventWithTriggerRef
     let go :: forall c. DOM.DocumentFragment -> Widget () c -> FloatingWidget () c
         go df w = do
           unreadyChildren <- liftIO $ newIORef 0
@@ -270,8 +264,8 @@ runImmediateWidgetWithHeadAndBody app = withJSContextSingletonMono $ \jsSing -> 
                 , _hydrationDomBuilderEnv_delayed = delayed
                 }
           lift $ runHydrationDomBuilderT w builderEnv events
-    runWithJSContextSingleton (runPostBuildT (runTriggerEventT (app (go headFragment) (go bodyFragment)) events) postBuild) jsSing
-    return (events, postBuildTriggerRef)
+    runWithJSContextSingleton (runPostBuildT (runTriggerEventT (app (go headFragment) (go bodyFragment)) events)) jsSing
+    return events
   replaceElementContents headElement headFragment
   replaceElementContents bodyElement bodyFragment
   liftIO $ processAsyncEvents events fc
@@ -295,7 +289,6 @@ attachWidget' rootElement jsSing w = do
   doc <- getOwnerDocumentUnchecked rootElement
   df <- createDocumentFragment doc
   ((a, events), fc) <- liftIO . attachImmediateWidget $ \hydrationMode events -> do
-    (postBuild, postBuildTriggerRef) <- newEventWithTriggerRef
     unreadyChildren <- liftIO $ newIORef 0
     delayed <- liftIO $ newIORef $ pure ()
     let builderEnv = HydrationDomBuilderEnv
@@ -307,8 +300,8 @@ attachWidget' rootElement jsSing w = do
           , _hydrationDomBuilderEnv_delayed = delayed
           , _hydrationDomBuilderEnv_hydrationMode = hydrationMode
           }
-    a <- runWithJSContextSingleton (runPostBuildT (runHydrationDomBuilderT w builderEnv events) postBuild) jsSing
-    return ((a, events), postBuildTriggerRef)
+    a <- runWithJSContextSingleton (runPostBuildT (runHydrationDomBuilderT w builderEnv events)) jsSing
+    return (a, events)
   replaceElementContents rootElement df
   liftIO $ processAsyncEvents events fc
   return (a, fc)
@@ -319,26 +312,24 @@ type EventChannel = Chan [DSum (EventTriggerRef DomTimeline) TriggerInvocation]
 attachImmediateWidget
   :: (   IORef HydrationMode
       -> EventChannel
-      -> PerformEventT DomTimeline DomHost (a, IORef (Maybe (EventTrigger DomTimeline ())))
+      -> PerformEventT DomTimeline DomHost a
      )
   -> IO (a, FireCommand DomTimeline DomHost)
 attachImmediateWidget w = do
   hydrationMode <- liftIO $ newIORef HydrationMode_Immediate
   events <- newChan
   runDomHost $ do
-    ((result, postBuildTriggerRef), fc@(FireCommand fire)) <- hostPerformEventT $ w hydrationMode events
-    mPostBuildTrigger <- readRef postBuildTriggerRef
-    forM_ mPostBuildTrigger $ \postBuildTrigger -> fire [postBuildTrigger :=> Identity ()] $ return ()
+    (result, fc) <- hostPerformEventT $ w hydrationMode events
     return (result, fc)
 
 processAsyncEvents :: EventChannel -> FireCommand DomTimeline DomHost -> IO ()
-processAsyncEvents events (FireCommand fire) = void $ forkIO $ forever $ do
+processAsyncEvents events fc = void $ forkIO $ forever $ do
   ers <- readChan events
   _ <- runDomHost $ do
     mes <- liftIO $ forM ers $ \(EventTriggerRef er :=> TriggerInvocation a _) -> do
       me <- readIORef er
       return $ fmap (\e -> e :=> Identity a) me
-    _ <- fire (catMaybes mes) $ return ()
+    runFireCommand fc (catMaybes mes)
     liftIO $ forM_ ers $ \(_ :=> TriggerInvocation _ cb) -> cb
   return ()
 
@@ -371,5 +362,5 @@ runApp' app = withJSContextSingleton $ \jsSing -> do
 
 {-# DEPRECATED attachWidget'' "Use 'attachImmediateWidget . const' instead" #-}
 {-# INLINABLE attachWidget'' #-}
-attachWidget'' :: (EventChannel -> PerformEventT DomTimeline DomHost (a, IORef (Maybe (EventTrigger DomTimeline ())))) -> IO (a, FireCommand DomTimeline DomHost)
+attachWidget'' :: (EventChannel -> PerformEventT DomTimeline DomHost a) -> IO (a, FireCommand DomTimeline DomHost)
 attachWidget'' = attachImmediateWidget . const
