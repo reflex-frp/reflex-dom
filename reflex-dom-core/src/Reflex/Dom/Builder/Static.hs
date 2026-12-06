@@ -112,7 +112,7 @@ instance MonadHold t m => MonadHold t (StaticDomBuilderT t m) where
   {-# INLINABLE headE #-}
   headE = lift . headE
 
-instance (Monad m, Ref m ~ Ref IO, Reflex t) => TriggerEvent t (StaticDomBuilderT t m) where
+instance (Monad m, Reflex t) => TriggerEvent t (StaticDomBuilderT t m) where
   {-# INLINABLE newTriggerEvent #-}
   newTriggerEvent = return (never, const $ return ())
   {-# INLINABLE newTriggerEventWithOnComplete #-}
@@ -272,7 +272,7 @@ instance SupportsStaticDomBuilder t m => DomBuilder t (StaticDomBuilderT t m) wh
     let voidElements = Set.fromList ["area", "base", "br", "col", "command", "embed", "hr", "img", "input", "keygen", "link", "meta", "param", "source", "track", "wbr"]
     let noEscapeElements = Set.fromList ["style", "script"]
     let toAttr (AttributeName _mns k) v = byteString (encodeUtf8 k) <> byteString "=\"" <> fromHtmlEscapedText v <> byteString "\""
-    es <- newFanEventWithTrigger $ \_ _ -> return (return ())
+    (es, _) <- newFanEventWithTrigger $ \_ _ -> return (return ())
     StaticDomBuilderT $ do
       let shouldEscape = elementTag `Set.notMember` noEscapeElements
       nextRunWithReplaceKey <- asks _staticDomBuilderEnv_nextRunWithReplaceKey

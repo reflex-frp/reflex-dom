@@ -46,8 +46,8 @@ source-repository-package
   location: https://github.com/reflex-frp/patch.git
   tag: 2a0771d096c664f54ba5587eaed4f12ff95b778b
 
--- reflex 0.11 is unreleased; this commit of alns/fix-triggering-and-hosts comes before its host trigger changes
+-- reflex 0.11 is unreleased; this commit of alns/fix-triggering-and-hosts has the first of its host trigger changes
 source-repository-package
   type: git
   location: https://github.com/reflex-frp/reflex.git
-  tag: 096e694ff15179e99f52b2d9f2673047becf2723
+  tag: c447e8f43999d21a859578d99ac81e2a04b77f1e
