@@ -10,7 +10,6 @@ import Web.KeyCode
 
 import Foreign.JavaScript.TH
 import Reflex.PerformEvent.Class
-import Reflex.PostBuild.Class
 
 -- | Previously an alias for 'Data.Map.singleton', but now generalised to 'At'
 (=:) :: (At m, Monoid m) => Index m -> IxValue m -> m
@@ -26,6 +25,6 @@ keycodeEscape :: Int
 keycodeEscape = 27
 
 {-# INLINABLE holdOnStartup #-}
-holdOnStartup :: (PostBuild t m, PerformEvent t m, MonadHold t m) => a -> Performable m a -> m (Behavior t a)
+holdOnStartup :: (PerformEvent t m, MonadHold t m) => a -> Performable m a -> m (Behavior t a)
 holdOnStartup a0 ma = do
-  hold a0 =<< performEvent . (ma <$) =<< getPostBuild
+  hold a0 =<< performEvent . (ma <$) =<< now

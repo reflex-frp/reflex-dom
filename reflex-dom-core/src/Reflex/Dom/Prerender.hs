@@ -14,6 +14,9 @@
 {-# LANGUAGE TypeOperators #-}
 {-# LANGUAGE UndecidableInstances #-}
 {-# LANGUAGE UndecidableSuperClasses #-}
+-- PrerenderClientConstraint and the PostBuild instances below keep getPostBuild
+-- in prerender clients compiling, although reflex deprecates PostBuild.
+{-# OPTIONS_GHC -Wno-deprecations -Wno-orphans #-}
 
 -- | Render the first widget on the server, and the second on the client.
 module Reflex.Dom.Prerender
@@ -53,6 +56,7 @@ type PrerenderClientConstraint t m =
   , DomBuilderSpace m ~ GhcjsDomSpace
   , DomRenderHook t m
   , HasDocument m
+  , PostBuild t m
   , TriggerEvent t m
   , PrerenderBaseConstraints t m
   )
@@ -67,7 +71,6 @@ type PrerenderBaseConstraints t m =
   , MonadReflexCreateTrigger t m
   , MonadSample t (Performable m)
   , PerformEvent t m
-  , PostBuild t m
   , PrimMonad m
   , Ref (Performable m) ~ IORef
   , Ref m ~ IORef
@@ -88,14 +91,17 @@ class (PrerenderClientConstraint t (Client m), Client (Client m) ~ Client m, Pre
   -- switchover time.
   prerender :: m a -> Client m a -> m (Dynamic t a)
 
+instance (Reflex t, MonadHold t m) => PostBuild t (HydrationDomBuilderT s t m)
+instance (Reflex t, MonadHold t m) => PostBuild t (StaticDomBuilderT t m)
+instance (Reflex t, MonadHold t m) => PostBuild t (HydratableT m)
+instance (Reflex t, MonadHold t m) => PostBuild t (InputDisabledT m)
+
 instance (ReflexHost t, Adjustable t m, PrerenderBaseConstraints t m) => Prerender t (HydrationDomBuilderT GhcjsDomSpace t m) where
   type Client (HydrationDomBuilderT GhcjsDomSpace t m) = HydrationDomBuilderT GhcjsDomSpace t m
   prerender _ client = pure <$> client
 
 instance (Adjustable t m, PrerenderBaseConstraints t m, ReflexHost t) => Prerender t (HydrationDomBuilderT HydrationDomSpace t m) where
-  -- | PostBuildT is needed here because we delay running the client builder
-  -- until after switchover, at which point the postBuild of @m@ has already fired
-  type Client (HydrationDomBuilderT HydrationDomSpace t m) = PostBuildT t (HydrationDomBuilderT GhcjsDomSpace t m)
+  type Client (HydrationDomBuilderT HydrationDomSpace t m) = HydrationDomBuilderT GhcjsDomSpace t m
   -- | Runs the server widget up until switchover, then replaces it with the
   -- client widget.
   prerender server client = do
@@ -124,10 +130,10 @@ instance (Adjustable t m, PrerenderBaseConstraints t m, ReflexHost t) => Prerend
     (a', trigger) <- newTriggerEvent
     getHydrationMode >>= \case
       HydrationMode_Immediate -> do
-        liftIO . trigger <=< lift $ runHydrationDomBuilderT (runPostBuildT client) clientEnv events
+        liftIO . trigger <=< lift $ runHydrationDomBuilderT client clientEnv events
         append $ DOM.toNode df
       HydrationMode_Hydrating -> addHydrationStep $ do
-        liftIO . trigger <=< lift $ runHydrationDomBuilderT (runPostBuildT client) clientEnv events
+        liftIO . trigger <=< lift $ runHydrationDomBuilderT client clientEnv events
         insertBefore df =<< deleteToPrerenderEnd doc
     holdDyn a0 a'
 
@@ -192,8 +198,7 @@ instance Monad m => MonadIO (UnrunnableT t m) where
 instance Monad m => MonadJSM (UnrunnableT t m) where
   liftJSM' _ = unrunnable
 #endif
-instance (Reflex t, Monad m, MonadHold t m) => PostBuild t (UnrunnableT t m) where
-  getPostBuild = unrunnable
+instance (Reflex t, MonadHold t m) => PostBuild t (UnrunnableT t m)
 instance Monad m => PrimMonad (UnrunnableT t m) where
   type PrimState (UnrunnableT t m) = PrimState IO
   primitive _ = unrunnable

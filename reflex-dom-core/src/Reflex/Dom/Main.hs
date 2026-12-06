@@ -21,7 +21,6 @@ import Reflex.Class
 import Reflex.Dom.Builder.Immediate
 import Reflex.Dom.Class
 import Reflex.PerformEvent.Base
-import Reflex.PostBuild.Base
 import Reflex.Spider (Global, Spider, SpiderHost, runSpiderHost)
 import Reflex.TriggerEvent.Base
 import Reflex.TriggerEvent.Class
@@ -120,7 +119,7 @@ attachHydrationWidgetWithFailure onFailure switchoverAction jsSing w = do
     let delayedAction = do
           for_ (reverse rootNodes) $ \(rootNode, runner) -> do
             let hydrate = runHydrationRunnerTWithFailure runner onFailure Nothing rootNode events
-            void $ runWithJSContextSingleton (runPostBuildT hydrate) jsSing
+            void $ runWithJSContextSingleton hydrate jsSing
           liftIO $ writeIORef hydrationMode HydrationMode_Immediate
           runWithJSContextSingleton (DOM.liftJSM switchoverAction) jsSing
     pure (result, fc)
@@ -130,7 +129,7 @@ type HydrationWidget x a = HydrationDomBuilderT HydrationDomSpace DomTimeline (D
 -- | A widget that isn't attached to any particular part of the DOM hierarchy
 type FloatingWidget x = TriggerEventT DomTimeline (DomCoreWidget x)
 
-type DomCoreWidget x = PostBuildT DomTimeline (WithJSContextSingleton x (PerformEventT DomTimeline DomHost))
+type DomCoreWidget x = WithJSContextSingleton x (PerformEventT DomTimeline DomHost)
 
 {-# INLINABLE runHydrationWidgetWithHeadAndBody #-}
 runHydrationWidgetWithHeadAndBody
@@ -175,7 +174,7 @@ runHydrationWidgetWithHeadAndBodyWithFailure onFailure switchoverAction app = wi
               res <- liftIO $ readIORef delayed
               liftIO $ modifyIORef' hr ((n, res) :)
             pure a
-    runWithJSContextSingleton (runPostBuildT (runTriggerEventT (app (hydrateDom $ toNode headElement) (hydrateDom $ toNode bodyElement)) events)) jsSing
+    runWithJSContextSingleton (runTriggerEventT (app (hydrateDom $ toNode headElement) (hydrateDom $ toNode bodyElement)) events) jsSing
     return events
   liftIO $ processAsyncEvents events fc
 
@@ -264,7 +263,7 @@ runImmediateWidgetWithHeadAndBody app = withJSContextSingletonMono $ \jsSing -> 
                 , _hydrationDomBuilderEnv_delayed = delayed
                 }
           lift $ runHydrationDomBuilderT w builderEnv events
-    runWithJSContextSingleton (runPostBuildT (runTriggerEventT (app (go headFragment) (go bodyFragment)) events)) jsSing
+    runWithJSContextSingleton (runTriggerEventT (app (go headFragment) (go bodyFragment)) events) jsSing
     return events
   replaceElementContents headElement headFragment
   replaceElementContents bodyElement bodyFragment
@@ -300,7 +299,7 @@ attachWidget' rootElement jsSing w = do
           , _hydrationDomBuilderEnv_delayed = delayed
           , _hydrationDomBuilderEnv_hydrationMode = hydrationMode
           }
-    a <- runWithJSContextSingleton (runPostBuildT (runHydrationDomBuilderT w builderEnv events)) jsSing
+    a <- runWithJSContextSingleton (runHydrationDomBuilderT w builderEnv events) jsSing
     return (a, events)
   replaceElementContents rootElement df
   liftIO $ processAsyncEvents events fc

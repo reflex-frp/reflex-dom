@@ -67,7 +67,7 @@ main = do
                   (e, _) <- element "button" (def & modifyAttributes .~ modifyAttrs) blank
                   d <- holdDyn mempty $ mempty <$ domEvent Click e
               return ()
-        postBuild <- getPostBuild
+        nowEvent <- now
         let f (!failures, !n) = liftIO $ if n < 3000
               then do performMajorGC
                       threadDelay 5000 -- Wait a bit to allow requestAnimationFrame to call its callback sometimes; this value was experimentally determined
@@ -89,7 +89,7 @@ main = do
                       finishTest ExitSuccess
                       return Nothing
         rec redraw <- performEvent <=< delay 0 $ f <$> leftmost
-              [ (0 :: Int, 0 :: Int) <$ postBuild
+              [ (0 :: Int, 0 :: Int) <$ nowEvent
               , fmapMaybe id redraw
               ]
         _ <- widgetHold w $ w <$ redraw

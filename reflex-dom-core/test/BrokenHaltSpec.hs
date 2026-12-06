@@ -26,7 +26,7 @@ type SpiderM =
 getFirstEventAndHalt :: (Event Spider () -> SpiderM (Event Spider ())) -> IO ()
 getFirstEventAndHalt action = do
   _ <- mainWidget $ do
-    tick <- getPostBuild
+    tick <- now
     event <- action tick
     webView <- askWebView
     _ <- foldDynM (\ a () -> liftIO $ haltGui webView) () event

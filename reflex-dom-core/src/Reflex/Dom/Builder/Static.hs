@@ -54,8 +54,6 @@ import Reflex.Dynamic
 import Reflex.Host.Class
 import Reflex.PerformEvent.Base
 import Reflex.PerformEvent.Class
-import Reflex.PostBuild.Base
-import Reflex.PostBuild.Class
 import Reflex.TriggerEvent.Class
 
 data StaticDomBuilderEnv t = StaticDomBuilderEnv
@@ -84,10 +82,6 @@ runStaticDomBuilderT :: (Monad m, Reflex t) => StaticDomBuilderT t m a -> Static
 runStaticDomBuilderT (StaticDomBuilderT a) e = do
   (result, a') <- runStateT (runReaderT a e) []
   return (result, mconcat $ reverse a')
-
-instance PostBuild t m => PostBuild t (StaticDomBuilderT t m) where
-  {-# INLINABLE getPostBuild #-}
-  getPostBuild = lift getPostBuild
 
 instance MonadReflexCreateTrigger t m => MonadReflexCreateTrigger t (StaticDomBuilderT t m) where
   {-# INLINABLE newEventWithTrigger #-}
@@ -381,7 +375,7 @@ instance SupportsStaticDomBuilder t m => DomBuilder t (StaticDomBuilderT t m) wh
   wrapRawElement () _ = return $ Element (EventSelector $ const never) ()
 
 --TODO: Make this more abstract --TODO: Put the WithWebView underneath PerformEventT - I think this would perform better
-type StaticWidget x = PostBuildT DomTimeline (StaticDomBuilderT DomTimeline (PerformEventT DomTimeline DomHost))
+type StaticWidget x = StaticDomBuilderT DomTimeline (PerformEventT DomTimeline DomHost)
 
 {-# INLINE renderStatic #-}
 renderStatic :: StaticWidget x a -> IO (a, ByteString)
@@ -389,6 +383,6 @@ renderStatic w = do
   runDomHost $ do
     nextRunWithReplaceKey <- newRef 0
     let env0 = StaticDomBuilderEnv True Nothing nextRunWithReplaceKey
-    ((res, bs), _) <- hostPerformEventT $ runStaticDomBuilderT (runPostBuildT w) env0
+    ((res, bs), _) <- hostPerformEventT $ runStaticDomBuilderT w env0
     bs' <- runHostFrame $ sample bs
     return (res, LBS.toStrict $ toLazyByteString bs')

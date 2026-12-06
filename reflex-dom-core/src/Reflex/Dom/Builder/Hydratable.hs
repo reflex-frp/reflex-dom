@@ -65,9 +65,6 @@ makeHydratable cfg = cfg
   , _elementConfig_modifyAttributes = fmap (Map.delete hydratableAttribute) <$> _elementConfig_modifyAttributes cfg
   }
 
-instance PostBuild t m => PostBuild t (HydratableT m) where
-  getPostBuild = lift getPostBuild
-
 deriving instance TriggerEvent t m => TriggerEvent t (HydratableT m)
 
 instance MonadReflexCreateTrigger t m => MonadReflexCreateTrigger t (HydratableT m) where

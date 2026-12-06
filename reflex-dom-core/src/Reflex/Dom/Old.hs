@@ -12,6 +12,9 @@
 {-# LANGUAGE TemplateHaskell #-}
 #endif
 {-# LANGUAGE TypeOperators #-}
+-- MonadWidget keeps getPostBuild in user code compiling, although reflex
+-- deprecates PostBuild.
+{-# OPTIONS_GHC -Wno-deprecations #-}
 module Reflex.Dom.Old
        ( MonadWidget
        , El
@@ -162,12 +165,12 @@ addStaticAttributes attrs cfg = do
   let initialAttrs = Map.fromList $ first (AttributeName Nothing) <$> Map.toList attrs
   pure $ cfg & elementConfig_initialAttributes .~ initialAttrs
 
-instance PostBuild t m => Attributes m (Dynamic t (Map Text Text)) t where
+instance MonadHold t m => Attributes m (Dynamic t (Map Text Text)) t where
   buildElementInternal ns elementTag attrs child = do
     let cfg = def & elementConfig_namespace .~ ns
     buildElementCommon elementTag child =<< addDynamicAttributes attrs cfg
 
-addDynamicAttributes :: PostBuild t m => Dynamic t (Map Text Text) -> ElementConfig er t (DomBuilderSpace m) -> m (ElementConfig er t (DomBuilderSpace m))
+addDynamicAttributes :: (Reflex t, MonadHold t m) => Dynamic t (Map Text Text) -> ElementConfig er t (DomBuilderSpace m) -> m (ElementConfig er t (DomBuilderSpace m))
 addDynamicAttributes attrs cfg = do
   modifyAttrs <- dynamicAttributesToModifyAttributes attrs
   return $ cfg & elementConfig_modifyAttributes .~ fmap mapKeysToAttributeName modifyAttrs
@@ -179,10 +182,10 @@ buildElementCommon elementTag child cfg = element elementTag cfg child
 onEventName :: IsHTMLElement e => EventName en -> e -> EventM e (EventType en) () -> JSM (JSM ())
 onEventName = elementOnEventName
 
-schedulePostBuild :: (PostBuild t m, PerformEvent t m) => WidgetHost m () -> m ()
+schedulePostBuild :: (MonadHold t m, PerformEvent t m) => WidgetHost m () -> m ()
 schedulePostBuild w = do
-  postBuild <- getPostBuild
-  performEvent_ $ w <$ postBuild
+  nowEvent <- now
+  performEvent_ $ w <$ nowEvent
 
 text' :: MonadWidget t m => Text -> m DOM.Text
 text' s = _textNode_raw <$> textNode (def & textNodeConfig_initialContents .~ s)
@@ -269,8 +272,8 @@ elDynHtmlAttr' :: MonadWidget t m => Text -> Map Text Text -> Dynamic t Text -> 
 elDynHtmlAttr' elementTag attrs html = do
   let cfg = def & initialAttributes .~ Map.mapKeys (AttributeName Nothing) attrs
   (e, _) <- element elementTag cfg $ return ()
-  postBuild <- getPostBuild
-  performEvent_ $ liftJSM . Element.setInnerHTML (_element_raw e) <$> leftmost [updated html, tag (current html) postBuild]
+  nowEvent <- now
+  performEvent_ $ liftJSM . Element.setInnerHTML (_element_raw e) <$> leftmost [updated html, tag (current html) nowEvent]
   return e
 
 elDynHtml' :: MonadWidget t m => Text -> Dynamic t Text -> m (Element EventResult GhcjsDomSpace t)

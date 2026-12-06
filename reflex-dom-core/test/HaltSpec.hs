@@ -19,7 +19,7 @@ type SpiderM = Widget Spider (Gui Spider (WithWebView SpiderHost) SpiderHostFram
 
 getFirstEventAndHalt :: (Event Spider () -> SpiderM (Event Spider ())) -> IO ()
 getFirstEventAndHalt action = mainWidget $ do
-  tick <- getPostBuild
+  tick <- now
   event <- action tick
   webView <- askWebView
   quit <- getQuitWidget
