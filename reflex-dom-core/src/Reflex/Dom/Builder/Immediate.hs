@@ -89,7 +89,6 @@ module Reflex.Dom.Builder.Immediate
   , ghcjsEventSpec_handler
   , GhcjsEventHandler (..)
   , drawChildUpdate
-  , ChildReadyState (..)
   , mkHasFocus
   , insertBefore
   , EventType
@@ -137,7 +136,6 @@ import Data.Foldable (for_, traverse_)
 import Data.Functor.Compose
 import Data.Functor.Constant
 import Data.Functor.Misc
-import Data.Functor.Product
 import Data.GADT.Compare (GCompare)
 import Data.IORef
 import Data.IntMap.Strict (IntMap)
@@ -178,7 +176,6 @@ import Reflex.TriggerEvent.Base hiding (askEvents)
 import Reflex.TriggerEvent.Class
 
 import qualified Data.Dependent.Map as DMap
-import qualified Reflex.Patch.IntMap as PatchIntMap
 import qualified Data.IntMap.Strict as IntMap
 import qualified Data.Map as Map
 import qualified Data.Text as T
@@ -202,7 +199,6 @@ import qualified GHCJS.DOM.TouchList as TouchList
 import qualified GHCJS.DOM.Types as DOM
 import qualified GHCJS.DOM.Window as Window
 import qualified GHCJS.DOM.WheelEvent as WheelEvent
-import qualified Reflex.Patch.DMap as PatchDMap
 import qualified Reflex.Patch.DMapWithMove as PatchDMapWithMove
 import qualified Reflex.Patch.MapWithMove as PatchMapWithMove
 import qualified Reflex.TriggerEvent.Base as TriggerEventT (askEvents)
@@ -234,10 +230,6 @@ data HydrationDomBuilderEnv t m = HydrationDomBuilderEnv
   , _hydrationDomBuilderEnv_parent :: !(Either Node (IORef Node))
   -- ^ This is in an IORef because in the time up to hydration we can't actually know what the
   -- parent is - we populate this reference during the DOM traversal at hydration time
-  , _hydrationDomBuilderEnv_unreadyChildren :: {-# UNPACK #-} !(IORef Word)
-  -- ^ Number of children who still aren't fully rendered
-  , _hydrationDomBuilderEnv_commitAction :: !(JSM ())
-  -- ^ Action to take when all children are ready --TODO: we should probably get rid of this once we invoke it
   , _hydrationDomBuilderEnv_hydrationMode :: {-# UNPACK #-} !(IORef HydrationMode)
   -- ^ In hydration mode? Should be switched to `HydrationMode_Immediate` after hydration is finished
   , _hydrationDomBuilderEnv_switchover :: !(Event t ())
@@ -1537,18 +1529,7 @@ instance (Adjustable t m, MonadJSM m, MonadHold t m, MonadFix m, RawDocument (Do
     initialEnv <- HydrationDomBuilderT ask
     let hydrating = _hydrationDomBuilderEnv_hydrationMode initialEnv
     (hydrateStart, before, beforeKey) <- skipToReplaceStart
-    let parentUnreadyChildren = _hydrationDomBuilderEnv_unreadyChildren initialEnv
-    haveEverBeenReady <- liftIO $ newIORef False
     currentCohort <- liftIO $ newIORef (-1 :: Int) -- Equal to the cohort currently in the DOM
-    let myCommitAction = do
-          liftIO (readIORef haveEverBeenReady) >>= \case
-            True -> return ()
-            False -> do
-              liftIO $ writeIORef haveEverBeenReady True
-              old <- liftIO $ readIORef parentUnreadyChildren
-              let new = pred old
-              liftIO $ writeIORef parentUnreadyChildren $! new
-              when (new == 0) $ _hydrationDomBuilderEnv_commitAction initialEnv
     -- We draw 'after' in this roundabout way to avoid using MonadFix
     doc <- askDocument
     parent <- getParent
@@ -1558,7 +1539,6 @@ instance (Adjustable t m, MonadJSM m, MonadHold t m, MonadFix m, RawDocument (Do
           p' <- case h of
             HydrationMode_Hydrating -> pure parent
             HydrationMode_Immediate -> toNode <$> createDocumentFragment doc
-          unreadyChildren <- liftIO $ newIORef 0
           let a0' = case h of
                 HydrationMode_Hydrating -> a0
                 HydrationMode_Immediate -> do
@@ -1569,17 +1549,12 @@ instance (Adjustable t m, MonadJSM m, MonadHold t m, MonadFix m, RawDocument (Do
             HydrationMode_Hydrating -> liftIO $ newIORef $ pure ()
             HydrationMode_Immediate -> pure $ _hydrationDomBuilderEnv_delayed initialEnv
           result <- runReaderT (unHydrationDomBuilderT a0') initialEnv
-            { _hydrationDomBuilderEnv_unreadyChildren = unreadyChildren
-            , _hydrationDomBuilderEnv_commitAction = myCommitAction
-            , _hydrationDomBuilderEnv_parent = Left p'
+            { _hydrationDomBuilderEnv_parent = Left p'
             , _hydrationDomBuilderEnv_delayed = delayed
             }
           dom <- case h of
             HydrationMode_Hydrating -> liftIO $ readIORef delayed
             HydrationMode_Immediate -> pure $ pure ()
-          liftIO $ readIORef unreadyChildren >>= \case
-            0 -> writeIORef haveEverBeenReady True
-            _ -> modifyIORef' parentUnreadyChildren succ
           return (dom, result)
     a'' <- numberOccurrences a'
     ((hydrate0, result0), child') <- HydrationDomBuilderT $ lift $ runWithReplace drawInitialChild $ ffor a'' $ \(cohortId, child) -> do
@@ -1587,7 +1562,6 @@ instance (Adjustable t m, MonadJSM m, MonadHold t m, MonadFix m, RawDocument (Do
       p' <- case h of
         HydrationMode_Hydrating -> pure parent
         HydrationMode_Immediate -> toNode <$> createDocumentFragment doc
-      unreadyChildren <- liftIO $ newIORef 0
       let commitAction = do
             c <- liftIO $ readIORef currentCohort
             when (c <= cohortId) $ do -- If a newer cohort has already been committed, just ignore this
@@ -1596,16 +1570,11 @@ instance (Adjustable t m, MonadJSM m, MonadHold t m, MonadFix m, RawDocument (Do
               deleteBetweenExclusive before' after'
               insertBefore p' after'
               liftIO $ writeIORef currentCohort cohortId
-              myCommitAction
       delayed <- case h of
         HydrationMode_Hydrating -> liftIO $ newIORef $ pure ()
         HydrationMode_Immediate -> pure $ _hydrationDomBuilderEnv_delayed initialEnv
       result <- runReaderT (unHydrationDomBuilderT child) $ initialEnv
-            { _hydrationDomBuilderEnv_unreadyChildren = unreadyChildren
-            , _hydrationDomBuilderEnv_commitAction = case h of
-              HydrationMode_Hydrating -> myCommitAction
-              HydrationMode_Immediate -> commitAction
-            , _hydrationDomBuilderEnv_parent = Left p'
+            { _hydrationDomBuilderEnv_parent = Left p'
             , _hydrationDomBuilderEnv_delayed = delayed
             }
       hydrationStep <- case h of
@@ -1631,29 +1600,10 @@ instance (Adjustable t m, MonadJSM m, MonadHold t m, MonadFix m, RawDocument (Do
   traverseDMapWithKeyWithAdjust = traverseDMapWithKeyWithAdjust'
   {-# INLINABLE traverseDMapWithKeyWithAdjustWithMove #-}
   traverseDMapWithKeyWithAdjustWithMove = do
-    let updateChildUnreadiness (p :: PatchDMapWithMove k (Compose (TraverseChild t m (Some k)) v')) old = do
-          let new :: forall a. k a -> PatchDMapWithMove.NodeInfo k (Compose (TraverseChild t m (Some k)) v') a -> IO (PatchDMapWithMove.NodeInfo k (Constant (IORef (ChildReadyState (Some k)))) a)
-              new k = PatchDMapWithMove.nodeInfoMapFromM $ \case
-                PatchDMapWithMove.From_Insert (Compose (TraverseChild (Left _hydration) _)) -> return PatchDMapWithMove.From_Delete
-                PatchDMapWithMove.From_Insert (Compose (TraverseChild (Right immediate) _)) -> do
-                  readIORef (_traverseChildImmediate_childReadyState immediate) >>= \case
-                    ChildReadyState_Ready -> return PatchDMapWithMove.From_Delete
-                    ChildReadyState_Unready _ -> do
-                      writeIORef (_traverseChildImmediate_childReadyState immediate) $ ChildReadyState_Unready $ Just $ Some k
-                      return $ PatchDMapWithMove.From_Insert $ Constant (_traverseChildImmediate_childReadyState immediate)
-                PatchDMapWithMove.From_Delete -> return PatchDMapWithMove.From_Delete
-                PatchDMapWithMove.From_Move fromKey -> return $ PatchDMapWithMove.From_Move fromKey
-              deleteOrMove :: forall a. k a -> Product (Constant (IORef (ChildReadyState (Some k)))) (ComposeMaybe k) a -> IO (Constant () a)
-              deleteOrMove _ (Pair (Constant sRef) (ComposeMaybe mToKey)) = do
-                writeIORef sRef $ ChildReadyState_Unready $ Some <$> mToKey -- This will be Nothing if deleting, and Just if moving, so it works out in both cases
-                return $ Constant ()
-          p' <- fmap unsafePatchDMapWithMove $ DMap.traverseWithKey new $ unPatchDMapWithMove p
-          _ <- DMap.traverseWithKey deleteOrMove $ PatchDMapWithMove.getDeletionsAndMoves p old
-          return $ applyAlways p' old
-    hoistTraverseWithKeyWithAdjust traverseDMapWithKeyWithAdjustWithMove mapPatchDMapWithMove updateChildUnreadiness $ \placeholders lastPlaceholder (p_ :: PatchDMapWithMove k (Compose (TraverseChild t m (Some k)) v')) -> do
+    hoistTraverseWithKeyWithAdjust traverseDMapWithKeyWithAdjustWithMove mapPatchDMapWithMove $ \placeholders lastPlaceholder (p_ :: PatchDMapWithMove k (Compose (TraverseChild t m) v')) -> do
       let p = unPatchDMapWithMove p_
       phsBefore <- liftIO $ readIORef placeholders
-      let collectIfMoved :: forall a. k a -> PatchDMapWithMove.NodeInfo k (Compose (TraverseChild t m (Some k)) v') a -> JSM (Constant (Maybe DOM.DocumentFragment) a)
+      let collectIfMoved :: forall a. k a -> PatchDMapWithMove.NodeInfo k (Compose (TraverseChild t m) v') a -> JSM (Constant (Maybe DOM.DocumentFragment) a)
           collectIfMoved k e = do
             let mThisPlaceholder = Map.lookup (Some k) phsBefore -- Will be Nothing if this element wasn't present before
                 nextPlaceholder = maybe lastPlaceholder snd $ Map.lookupGT (Some k) phsBefore
@@ -1665,7 +1615,7 @@ instance (Adjustable t m, MonadJSM m, MonadHold t m, MonadFix m, RawDocument (Do
                 Constant <$> mapM (`collectUpTo` nextPlaceholder) mThisPlaceholder
       collected <- DMap.traverseWithKey collectIfMoved p
       let !phsAfter = fromMaybe phsBefore $ apply filtered phsBefore
-          weakened :: PatchMapWithMove (Some k) (Either (TraverseChildHydration t m) (TraverseChildImmediate (Some k)))
+          weakened :: PatchMapWithMove (Some k) (Either (TraverseChildHydration t m) TraverseChildImmediate)
           weakened = weakenPatchDMapWithMoveWith (_traverseChild_mode . getCompose) p_
           filtered :: PatchMapWithMove (Some k) DOM.Text
           filtered = PatchMapWithMove $ flip Map.mapMaybe (unPatchMapWithMove weakened) $ \(PatchMapWithMove.NodeInfo from to) -> flip PatchMapWithMove.NodeInfo to <$> case from of
@@ -1673,7 +1623,7 @@ instance (Adjustable t m, MonadJSM m, MonadHold t m, MonadFix m, RawDocument (Do
             PatchMapWithMove.From_Insert (Right immediate) -> Just $ PatchMapWithMove.From_Insert $ _traverseChildImmediate_placeholder immediate
             PatchMapWithMove.From_Delete -> Just $ PatchMapWithMove.From_Delete
             PatchMapWithMove.From_Move k -> Just $ PatchMapWithMove.From_Move k
-      let placeFragment :: forall a. k a -> PatchDMapWithMove.NodeInfo k (Compose (TraverseChild t m (Some k)) v') a -> JSM (Constant () a)
+      let placeFragment :: forall a. k a -> PatchDMapWithMove.NodeInfo k (Compose (TraverseChild t m) v') a -> JSM (Constant () a)
           placeFragment k e = do
             let nextPlaceholder = maybe lastPlaceholder snd $ Map.lookupGT (Some k) phsAfter
             case PatchDMapWithMove._nodeInfo_from e of
@@ -1697,24 +1647,7 @@ traverseDMapWithKeyWithAdjust'
   -> Event t (PatchDMap k v)
   -> HydrationDomBuilderT s t m (DMap k v', Event t (PatchDMap k v'))
 traverseDMapWithKeyWithAdjust' = do
-  let updateChildUnreadiness (p :: PatchDMap k (Compose (TraverseChild t m (Some k)) v')) old = do
-        let new :: forall a. k a -> ComposeMaybe (Compose (TraverseChild t m (Some k)) v') a -> IO (ComposeMaybe (Constant (IORef (ChildReadyState (Some k)))) a)
-            new k (ComposeMaybe m) = ComposeMaybe <$> case m of
-              Nothing -> return Nothing
-              Just (Compose (TraverseChild (Left _hydration) _)) -> pure Nothing
-              Just (Compose (TraverseChild (Right immediate) _)) -> do
-                readIORef (_traverseChildImmediate_childReadyState immediate) >>= \case
-                  ChildReadyState_Ready -> return Nothing -- Delete this child, since it's ready
-                  ChildReadyState_Unready _ -> do
-                    writeIORef (_traverseChildImmediate_childReadyState immediate) $ ChildReadyState_Unready $ Just $ Some k
-                    return $ Just $ Constant (_traverseChildImmediate_childReadyState immediate)
-            delete _ (Constant sRef) = do
-              writeIORef sRef $ ChildReadyState_Unready Nothing
-              return $ Constant ()
-        p' <- fmap PatchDMap $ DMap.traverseWithKey new $ unPatchDMap p
-        _ <- DMap.traverseWithKey delete $ PatchDMap.getDeletions p old
-        return $ applyAlways p' old
-  hoistTraverseWithKeyWithAdjust traverseDMapWithKeyWithAdjust mapPatchDMap updateChildUnreadiness $ \placeholders lastPlaceholder (PatchDMap patch) -> do
+  hoistTraverseWithKeyWithAdjust traverseDMapWithKeyWithAdjust mapPatchDMap $ \placeholders lastPlaceholder (PatchDMap patch) -> do
     phs <- liftIO $ readIORef placeholders
     forM_ (DMap.toList patch) $ \(k :=> ComposeMaybe mv) -> do
       let nextPlaceholder = maybe lastPlaceholder snd $ Map.lookupGT (Some k) phs
@@ -1726,7 +1659,7 @@ traverseDMapWithKeyWithAdjust' = do
         Left _hydration -> pure ()
         Right immediate -> do
           _traverseChildImmediate_fragment immediate `insertBefore` nextPlaceholder
-    let weakened :: PatchMap (Some k) (Either (TraverseChildHydration t m) (TraverseChildImmediate (Some k)))
+    let weakened :: PatchMap (Some k) (Either (TraverseChildHydration t m) TraverseChildImmediate)
         weakened = weakenPatchDMapWith (_traverseChild_mode . getCompose) $ PatchDMap patch
         filtered :: PatchMap (Some k) DOM.Text
         filtered = PatchMap $ flip Map.mapMaybe (unPatchMap weakened) $ \case
@@ -1743,25 +1676,7 @@ traverseIntMapWithKeyWithAdjust'
   -> Event t (PatchIntMap v)
   -> HydrationDomBuilderT s t m (IntMap v', Event t (PatchIntMap v'))
 traverseIntMapWithKeyWithAdjust' = do
-  let updateChildUnreadiness (p@(PatchIntMap pInner) :: PatchIntMap (TraverseChild t m Int v')) old = do
-        let new :: IntMap.Key -> Maybe (TraverseChild t m Int v') -> IO (Maybe (IORef (ChildReadyState Int)))
-            new k m = case m of
-              Nothing -> return Nothing
-              Just (TraverseChild (Left _hydration) _) -> pure Nothing
-              Just (TraverseChild (Right immediate) _) -> do
-                let sRef = _traverseChildImmediate_childReadyState immediate
-                readIORef sRef >>= \case
-                  ChildReadyState_Ready -> return Nothing -- Delete this child, since it's ready
-                  ChildReadyState_Unready _ -> do
-                    writeIORef sRef $ ChildReadyState_Unready $ Just k
-                    return $ Just sRef
-            delete _ sRef = do
-              writeIORef sRef $ ChildReadyState_Unready Nothing
-              return ()
-        p' <- PatchIntMap <$> IntMap.traverseWithKey new pInner
-        _ <- IntMap.traverseWithKey delete $ PatchIntMap.getDeletions p old
-        return $ applyAlways p' old
-  hoistTraverseIntMapWithKeyWithAdjust traverseIntMapWithKeyWithAdjust updateChildUnreadiness $ \placeholders lastPlaceholder (PatchIntMap p) -> do
+  hoistTraverseIntMapWithKeyWithAdjust traverseIntMapWithKeyWithAdjust $ \placeholders lastPlaceholder (PatchIntMap p) -> do
     phs <- liftIO $ readIORef placeholders
     forM_ (IntMap.toList p) $ \(k, mv) -> do
       let nextPlaceholder = maybe lastPlaceholder snd $ IntMap.lookupGT k phs
@@ -1794,11 +1709,6 @@ traverseIntMapWithKeyWithAdjust' = do
   -> HydrationDomBuilderT HydrationDomSpace DomTimeline HydrationM (IntMap v', Event DomTimeline (PatchIntMap v'))
   #-}
 
-data ChildReadyState a
-   = ChildReadyState_Ready
-   | ChildReadyState_Unready !(Maybe a)
-   deriving (Show, Read, Eq, Ord)
-
 insertAfterPreviousNode :: MonadJSM m => DOM.IsNode node => node -> HydrationRunnerT t m ()
 insertAfterPreviousNode node = do
   parent <- askParent
@@ -1811,12 +1721,10 @@ hoistTraverseWithKeyWithAdjust
   ::
   ( Adjustable t m
   , MonadHold t m
-  , GCompare k
   , MonadJSM m
   , MonadFix m
-  , Patch (p k (Compose (TraverseChild t m (Some k)) v'))
-  , PatchTarget (p k (Compose (TraverseChild t m (Some k)) v')) ~ DMap k (Compose (TraverseChild t m (Some k)) v')
-  , Monoid (p k (Compose (TraverseChild t m (Some k)) v'))
+  , Patch (p k (Compose (TraverseChild t m) v'))
+  , PatchTarget (p k (Compose (TraverseChild t m) v')) ~ DMap k (Compose (TraverseChild t m) v')
   , RawDocument (DomBuilderSpace (HydrationDomBuilderT s t m)) ~ Document
   )
   => (forall vv vv'.
@@ -1827,73 +1735,20 @@ hoistTraverseWithKeyWithAdjust
   -- ^ The base monad's traversal
   -> (forall vv vv'. (forall a. vv a -> vv' a) -> p k vv -> p k vv')
   -- ^ A way of mapping over the patch type
-  -> (p k (Compose (TraverseChild t m (Some k)) v') -> DMap k (Constant (IORef (ChildReadyState (Some k)))) -> IO (DMap k (Constant (IORef (ChildReadyState (Some k))))))
-  -- ^ Given a patch for the children DOM elements, produce a patch for the childrens' unreadiness state
-  -> (IORef (Map.Map (Some k) DOM.Text) -> DOM.Text -> p k (Compose (TraverseChild t m (Some k)) v') -> JSM ())
+  -> (IORef (Map.Map (Some k) DOM.Text) -> DOM.Text -> p k (Compose (TraverseChild t m) v') -> JSM ())
   -- ^ Apply a patch to the DOM
   -> (forall a. k a -> v a -> HydrationDomBuilderT s t m (v' a))
   -> DMap k v
   -> Event t (p k v)
   -> HydrationDomBuilderT s t m (DMap k v', Event t (p k v'))
-hoistTraverseWithKeyWithAdjust base mapPatch updateChildUnreadiness applyDomUpdate_ f dm0 dm' = do
+hoistTraverseWithKeyWithAdjust base mapPatch applyDomUpdate f dm0 dm' = do
   doc <- askDocument
   initialEnv <- HydrationDomBuilderT ask
-  let parentUnreadyChildren = _hydrationDomBuilderEnv_unreadyChildren initialEnv
-  pendingChange :: IORef (DMap k (Constant (IORef (ChildReadyState (Some k)))), p k (Compose (TraverseChild t m (Some k)) v')) <- liftIO $ newIORef mempty
-  haveEverBeenReady <- liftIO $ newIORef False
   placeholders <- liftIO $ newIORef Map.empty
   lastPlaceholder <- createTextNode doc ("" :: Text)
-  let applyDomUpdate p = do
-        applyDomUpdate_ placeholders lastPlaceholder p
-        markSelfReady
-        liftIO $ writeIORef pendingChange $! mempty
-      markSelfReady = do
-        liftIO (readIORef haveEverBeenReady) >>= \case
-          True -> return ()
-          False -> do
-            liftIO $ writeIORef haveEverBeenReady True
-            old <- liftIO $ readIORef parentUnreadyChildren
-            let new = pred old
-            liftIO $ writeIORef parentUnreadyChildren $! new
-            when (new == 0) $ _hydrationDomBuilderEnv_commitAction initialEnv
-      markChildReady :: IORef (ChildReadyState (Some k)) -> JSM ()
-      markChildReady childReadyState = do
-        liftIO (readIORef childReadyState) >>= \case
-          ChildReadyState_Ready -> return ()
-          ChildReadyState_Unready countedAt -> do
-            liftIO $ writeIORef childReadyState ChildReadyState_Ready
-            case countedAt of
-              Nothing -> return ()
-              Just (Some k) -> do -- This child has been counted as unready, so we need to remove it from the unready set
-                (oldUnready, p) <- liftIO $ readIORef pendingChange
-                when (not $ DMap.null oldUnready) $ do -- This shouldn't actually ever be null
-                  let newUnready = DMap.delete k oldUnready
-                  liftIO $ writeIORef pendingChange (newUnready, p)
-                  when (DMap.null newUnready) $ do
-                    applyDomUpdate p
-  (children0 :: DMap k (Compose (TraverseChild t m (Some k)) v'), children' :: Event t (p k (Compose (TraverseChild t m (Some k)) v')))
-    <- HydrationDomBuilderT $ lift $ base (\k v -> drawChildUpdate initialEnv markChildReady $ f k v) dm0 dm'
-  let processChild k (Compose (TraverseChild e _)) = case e of
-        Left _ -> pure $ ComposeMaybe Nothing
-        Right immediate -> ComposeMaybe <$> do
-          readIORef (_traverseChildImmediate_childReadyState immediate) >>= \case
-            ChildReadyState_Ready -> return Nothing
-            ChildReadyState_Unready _ -> do
-              writeIORef (_traverseChildImmediate_childReadyState immediate) $ ChildReadyState_Unready $ Just $ Some k
-              return $ Just $ Constant (_traverseChildImmediate_childReadyState immediate)
-  initialUnready <- liftIO $ DMap.mapMaybeWithKey (\_ -> getComposeMaybe) <$> DMap.traverseWithKey processChild children0
-  liftIO $ if DMap.null initialUnready
-    then writeIORef haveEverBeenReady True
-    else do
-      modifyIORef' parentUnreadyChildren succ
-      writeIORef pendingChange (initialUnready, mempty) -- The patch is always empty because it got applied implicitly when we ran the children the first time
-  let applyPatch p = do
-        (oldUnready, oldP) <- liftIO $ readIORef pendingChange
-        newUnready <- liftIO $ updateChildUnreadiness p oldUnready
-        let !newP = p <> oldP
-        liftIO $ writeIORef pendingChange (newUnready, newP)
-        when (DMap.null newUnready) $ do
-          applyDomUpdate newP
+  (children0 :: DMap k (Compose (TraverseChild t m) v'), children' :: Event t (p k (Compose (TraverseChild t m) v')))
+    <- HydrationDomBuilderT $ lift $ base (\k v -> drawChildUpdate initialEnv $ f k v) dm0 dm'
+  let applyPatch = applyDomUpdate placeholders lastPlaceholder
   getHydrationMode >>= \case
     HydrationMode_Hydrating -> do
       -- The hydration step below hydrates whatever children exist when it runs,
@@ -1905,7 +1760,7 @@ hoistTraverseWithKeyWithAdjust base mapPatch updateChildUnreadiness applyDomUpda
       numberedChildren' <- numberOccurrences children'
       hydratedThrough :: IORef (Maybe Int) <- liftIO $ newIORef Nothing -- Nothing until the hydration step has run
       addHydrationStepWithSetup ((,) <$> holdIncremental children0 children' <*> hold (-1) (fst <$> numberedChildren')) $ \(children, latestPatch) -> do
-        dm :: DMap k (Compose (TraverseChild t m (Some k)) v') <- sample $ currentIncremental children
+        dm :: DMap k (Compose (TraverseChild t m) v') <- sample $ currentIncremental children
         liftIO . writeIORef hydratedThrough . Just =<< sample latestPatch
         phs <- sequenceA $ weakenDMapWith (either _traverseChildHydration_delayed (pure . _traverseChildImmediate_placeholder) . _traverseChild_mode . getCompose) dm
         liftIO $ writeIORef placeholders $! phs
@@ -1931,96 +1786,40 @@ hoistTraverseIntMapWithKeyWithAdjust ::
   , MonadHold t m
   , MonadJSM m
   , MonadFix m
-  , Monoid (p (TraverseChild t m Int v'))
   , Functor p
-  , PatchTarget (p (TraverseChild t m Int v')) ~ IntMap (TraverseChild t m Int v')
-  , Patch (p (TraverseChild t m Int v'))
+  , PatchTarget (p (TraverseChild t m v')) ~ IntMap (TraverseChild t m v')
+  , Patch (p (TraverseChild t m v'))
   , RawDocument (DomBuilderSpace (HydrationDomBuilderT s t m)) ~ Document
   )
-  => ((IntMap.Key -> v -> DomRenderHookT t m (TraverseChild t m Int v'))
+  => ((IntMap.Key -> v -> DomRenderHookT t m (TraverseChild t m v'))
     -> IntMap v
     -> Event t (p v)
-    -> DomRenderHookT t m (IntMap (TraverseChild t m Int v'), Event t (p (TraverseChild t m Int v'))))
+    -> DomRenderHookT t m (IntMap (TraverseChild t m v'), Event t (p (TraverseChild t m v'))))
   -- ^ The base monad's traversal
-  -> (p (TraverseChild t m Int v')
-    -> IntMap (IORef (ChildReadyState Int))
-    -> IO (IntMap (IORef (ChildReadyState Int))))
-  -- ^ Given a patch for the children DOM elements, produce a patch for the childrens' unreadiness state
   -> (IORef (IntMap DOM.Text)
     -> DOM.Text
-    -> p (TraverseChild t m Int v')
+    -> p (TraverseChild t m v')
     -> JSM ())
   -- ^ Apply a patch to the DOM
   -> (IntMap.Key -> v -> HydrationDomBuilderT s t m v')
   -> IntMap v
   -> Event t (p v)
   -> HydrationDomBuilderT s t m (IntMap v', Event t (p v'))
-hoistTraverseIntMapWithKeyWithAdjust base updateChildUnreadiness applyDomUpdate_ f dm0 dm' = do
+hoistTraverseIntMapWithKeyWithAdjust base applyDomUpdate f dm0 dm' = do
   doc <- askDocument
   initialEnv <- HydrationDomBuilderT ask
-  let parentUnreadyChildren = _hydrationDomBuilderEnv_unreadyChildren initialEnv
-  pendingChange :: IORef (IntMap (IORef (ChildReadyState Int)), p (TraverseChild t m Int v')) <- liftIO $ newIORef mempty
-  haveEverBeenReady <- liftIO $ newIORef False
   placeholders <- liftIO $ newIORef IntMap.empty
   lastPlaceholder <- createTextNode doc ("" :: Text)
-  let applyDomUpdate p = do
-        applyDomUpdate_ placeholders lastPlaceholder p
-        markSelfReady
-        liftIO $ writeIORef pendingChange $! mempty
-      markSelfReady = do
-        liftIO (readIORef haveEverBeenReady) >>= \case
-          True -> return ()
-          False -> do
-            liftIO $ writeIORef haveEverBeenReady True
-            old <- liftIO $ readIORef parentUnreadyChildren
-            let new = pred old
-            liftIO $ writeIORef parentUnreadyChildren $! new
-            when (new == 0) $ _hydrationDomBuilderEnv_commitAction initialEnv
-      markChildReady :: IORef (ChildReadyState Int) -> JSM ()
-      markChildReady childReadyState = do
-        liftIO (readIORef childReadyState) >>= \case
-          ChildReadyState_Ready -> return ()
-          ChildReadyState_Unready countedAt -> do
-            liftIO $ writeIORef childReadyState ChildReadyState_Ready
-            case countedAt of
-              Nothing -> return ()
-              Just k -> do -- This child has been counted as unready, so we need to remove it from the unready set
-                (oldUnready, p) <- liftIO $ readIORef pendingChange
-                when (not $ IntMap.null oldUnready) $ do -- This shouldn't actually ever be null
-                  let newUnready = IntMap.delete k oldUnready
-                  liftIO $ writeIORef pendingChange (newUnready, p)
-                  when (IntMap.null newUnready) $ do
-                    applyDomUpdate p
-  (children0 :: IntMap (TraverseChild t m Int v'), children' :: Event t (p (TraverseChild t m Int v')))
-    <- HydrationDomBuilderT $ lift $ base (\k v -> drawChildUpdateInt initialEnv markChildReady $ f k v) dm0 dm'
-  let processChild k (TraverseChild e _) = case e of
-        Left _ -> pure Nothing
-        Right immediate -> do
-          readIORef (_traverseChildImmediate_childReadyState immediate) >>= \case
-            ChildReadyState_Ready -> return Nothing
-            ChildReadyState_Unready _ -> do
-              writeIORef (_traverseChildImmediate_childReadyState immediate) $ ChildReadyState_Unready $ Just k
-              return $ Just (_traverseChildImmediate_childReadyState immediate)
-  initialUnready <- liftIO $ IntMap.mapMaybe id <$> IntMap.traverseWithKey processChild children0
-  liftIO $ if IntMap.null initialUnready
-    then writeIORef haveEverBeenReady True
-    else do
-      modifyIORef' parentUnreadyChildren succ
-      writeIORef pendingChange (initialUnready, mempty) -- The patch is always empty because it got applied implicitly when we ran the children the first time
-  let applyPatch p = do
-        (oldUnready, oldP) <- liftIO $ readIORef pendingChange
-        newUnready <- liftIO $ updateChildUnreadiness p oldUnready
-        let !newP = p <> oldP
-        liftIO $ writeIORef pendingChange (newUnready, newP)
-        when (IntMap.null newUnready) $ do
-          applyDomUpdate newP
+  (children0 :: IntMap (TraverseChild t m v'), children' :: Event t (p (TraverseChild t m v')))
+    <- HydrationDomBuilderT $ lift $ base (\k v -> drawChildUpdateInt initialEnv $ f k v) dm0 dm'
+  let applyPatch = applyDomUpdate placeholders lastPlaceholder
   getHydrationMode >>= \case
     HydrationMode_Hydrating -> do
       -- See the comment in 'hoistTraverseWithKeyWithAdjust'
       numberedChildren' <- numberOccurrences children'
       hydratedThrough :: IORef (Maybe Int) <- liftIO $ newIORef Nothing -- Nothing until the hydration step has run
       addHydrationStepWithSetup ((,) <$> holdIncremental children0 children' <*> hold (-1) (fst <$> numberedChildren')) $ \(children, latestPatch) -> do
-        dm :: IntMap (TraverseChild t m Int v') <- sample $ currentIncremental children
+        dm :: IntMap (TraverseChild t m v') <- sample $ currentIncremental children
         liftIO . writeIORef hydratedThrough . Just =<< sample latestPatch
         phs <- traverse (either _traverseChildHydration_delayed (pure . _traverseChildImmediate_placeholder) . _traverseChild_mode) dm
         liftIO $ writeIORef placeholders $! phs
@@ -2041,16 +1840,13 @@ hoistTraverseIntMapWithKeyWithAdjust base updateChildUnreadiness applyDomUpdate_
   return (result0, result')
 
 {-# SPECIALIZE hoistTraverseIntMapWithKeyWithAdjust
-  :: ((IntMap.Key -> v -> DomRenderHookT DomTimeline HydrationM (TraverseChild DomTimeline HydrationM Int v'))
+  :: ((IntMap.Key -> v -> DomRenderHookT DomTimeline HydrationM (TraverseChild DomTimeline HydrationM v'))
     -> IntMap v
     -> Event DomTimeline (PatchIntMap v)
-    -> DomRenderHookT DomTimeline HydrationM (IntMap (TraverseChild DomTimeline HydrationM Int v'), Event DomTimeline (PatchIntMap (TraverseChild DomTimeline HydrationM Int v'))))
-  -> (PatchIntMap (TraverseChild DomTimeline HydrationM Int v')
-    -> IntMap (IORef (ChildReadyState Int))
-    -> IO (IntMap (IORef (ChildReadyState Int))))
+    -> DomRenderHookT DomTimeline HydrationM (IntMap (TraverseChild DomTimeline HydrationM v'), Event DomTimeline (PatchIntMap (TraverseChild DomTimeline HydrationM v'))))
   -> (IORef (IntMap DOM.Text)
     -> DOM.Text
-    -> PatchIntMap (TraverseChild DomTimeline HydrationM Int v')
+    -> PatchIntMap (TraverseChild DomTimeline HydrationM v')
     -> JSM ())
   -> (IntMap.Key -> v -> HydrationDomBuilderT HydrationDomSpace DomTimeline HydrationM v')
   -> IntMap v
@@ -2059,16 +1855,13 @@ hoistTraverseIntMapWithKeyWithAdjust base updateChildUnreadiness applyDomUpdate_
   #-}
 
 {-# SPECIALIZE hoistTraverseIntMapWithKeyWithAdjust
-  :: ((IntMap.Key -> v -> DomRenderHookT DomTimeline HydrationM (TraverseChild DomTimeline HydrationM Int v'))
+  :: ((IntMap.Key -> v -> DomRenderHookT DomTimeline HydrationM (TraverseChild DomTimeline HydrationM v'))
     -> IntMap v
     -> Event DomTimeline (PatchIntMap v)
-    -> DomRenderHookT DomTimeline HydrationM (IntMap (TraverseChild DomTimeline HydrationM Int v'), Event DomTimeline (PatchIntMap (TraverseChild DomTimeline HydrationM Int v'))))
-  -> (PatchIntMap (TraverseChild DomTimeline HydrationM Int v')
-    -> IntMap (IORef (ChildReadyState Int))
-    -> IO (IntMap (IORef (ChildReadyState Int))))
+    -> DomRenderHookT DomTimeline HydrationM (IntMap (TraverseChild DomTimeline HydrationM v'), Event DomTimeline (PatchIntMap (TraverseChild DomTimeline HydrationM v'))))
   -> (IORef (IntMap DOM.Text)
     -> DOM.Text
-    -> PatchIntMap (TraverseChild DomTimeline HydrationM Int v')
+    -> PatchIntMap (TraverseChild DomTimeline HydrationM v')
     -> JSM ())
   -> (IntMap.Key -> v -> HydrationDomBuilderT GhcjsDomSpace DomTimeline HydrationM v')
   -> IntMap v
@@ -2076,12 +1869,11 @@ hoistTraverseIntMapWithKeyWithAdjust base updateChildUnreadiness applyDomUpdate_
   -> HydrationDomBuilderT GhcjsDomSpace DomTimeline HydrationM (IntMap v', Event DomTimeline (PatchIntMap v'))
   #-}
 
-data TraverseChildImmediate k = TraverseChildImmediate
+data TraverseChildImmediate = TraverseChildImmediate
   { _traverseChildImmediate_fragment :: {-# UNPACK #-} !DOM.DocumentFragment
   -- ^ Child is appended to this fragment
   , _traverseChildImmediate_placeholder :: {-# UNPACK #-} !DOM.Text
   -- ^ Placeholder reference
-  , _traverseChildImmediate_childReadyState :: {-# UNPACK #-} !(IORef (ChildReadyState k))
   }
 
 newtype TraverseChildHydration t m = TraverseChildHydration
@@ -2089,26 +1881,23 @@ newtype TraverseChildHydration t m = TraverseChildHydration
   -- ^ Action to run at switchover, returns the placeholder
   }
 
-data TraverseChild t m k a = TraverseChild
-  { _traverseChild_mode :: !(Either (TraverseChildHydration t m) (TraverseChildImmediate k))
+data TraverseChild t m a = TraverseChild
+  { _traverseChild_mode :: !(Either (TraverseChildHydration t m) TraverseChildImmediate)
   , _traverseChild_result :: !a
   } deriving Functor
 
 {-# INLINABLE drawChildUpdate #-}
 drawChildUpdate :: MonadJSM m
   => HydrationDomBuilderEnv t m
-  -> (IORef (ChildReadyState k) -> JSM ()) -- This will NOT be called if the child is ready at initialization time; instead, the ChildReadyState return value will be ChildReadyState_Ready
   -> HydrationDomBuilderT s t m (f a)
-  -> DomRenderHookT t m (Compose (TraverseChild t m k) f a)
-drawChildUpdate initialEnv markReady child = do
+  -> DomRenderHookT t m (Compose (TraverseChild t m) f a)
+drawChildUpdate initialEnv child = do
   let doc = _hydrationDomBuilderEnv_document initialEnv
-  unreadyChildren <- liftIO $ newIORef 0
   liftIO (readIORef $ _hydrationDomBuilderEnv_hydrationMode initialEnv) >>= \case
     HydrationMode_Hydrating -> do
       childDelayedRef <- liftIO $ newIORef $ pure ()
       result <- runReaderT (unHydrationDomBuilderT child) initialEnv
-        { _hydrationDomBuilderEnv_unreadyChildren = unreadyChildren
-        , _hydrationDomBuilderEnv_delayed = childDelayedRef
+        { _hydrationDomBuilderEnv_delayed = childDelayedRef
         }
       childDelayed <- liftIO $ readIORef childDelayedRef
       return $ Compose $ TraverseChild
@@ -2122,53 +1911,43 @@ drawChildUpdate initialEnv markReady child = do
           }
         }
     HydrationMode_Immediate -> do
-      childReadyState <- liftIO $ newIORef $ ChildReadyState_Unready Nothing
       df <- createDocumentFragment doc
       placeholder <- createTextNode doc ("" :: Text)
       Node.appendChild_ df placeholder
       result <- runReaderT (unHydrationDomBuilderT child) initialEnv
         { _hydrationDomBuilderEnv_parent = Left $ toNode df
-        , _hydrationDomBuilderEnv_unreadyChildren = unreadyChildren
-        , _hydrationDomBuilderEnv_commitAction = markReady childReadyState
         }
-      u <- liftIO $ readIORef unreadyChildren
-      when (u == 0) $ liftIO $ writeIORef childReadyState ChildReadyState_Ready
       return $ Compose $ TraverseChild
         { _traverseChild_result = result
         , _traverseChild_mode = Right TraverseChildImmediate
           { _traverseChildImmediate_fragment = df
           , _traverseChildImmediate_placeholder = placeholder
-          , _traverseChildImmediate_childReadyState = childReadyState
           }
         }
 
 {-# SPECIALIZE drawChildUpdate
   :: HydrationDomBuilderEnv DomTimeline HydrationM
-  -> (IORef (ChildReadyState Int) -> JSM ())
   -> HydrationDomBuilderT s DomTimeline HydrationM (Identity a)
-  -> DomRenderHookT DomTimeline HydrationM (Compose (TraverseChild DomTimeline HydrationM Int) Identity a)
+  -> DomRenderHookT DomTimeline HydrationM (Compose (TraverseChild DomTimeline HydrationM) Identity a)
   #-}
 
 {-# SPECIALIZE drawChildUpdate
   :: HydrationDomBuilderEnv DomTimeline HydrationM
-  -> (IORef (ChildReadyState (Some k)) -> JSM ())
   -> HydrationDomBuilderT s DomTimeline HydrationM (f a)
-  -> DomRenderHookT DomTimeline HydrationM (Compose (TraverseChild DomTimeline HydrationM (Some k)) f a)
+  -> DomRenderHookT DomTimeline HydrationM (Compose (TraverseChild DomTimeline HydrationM) f a)
   #-}
 
 {-# INLINABLE drawChildUpdateInt #-}
 drawChildUpdateInt :: MonadJSM m
   => HydrationDomBuilderEnv t m
-  -> (IORef (ChildReadyState k) -> JSM ())
   -> HydrationDomBuilderT s t m v
-  -> DomRenderHookT t m (TraverseChild t m k v)
-drawChildUpdateInt env mark m = fmap runIdentity . getCompose <$> drawChildUpdate env mark (Identity <$> m)
+  -> DomRenderHookT t m (TraverseChild t m v)
+drawChildUpdateInt env m = fmap runIdentity . getCompose <$> drawChildUpdate env (Identity <$> m)
 
 {-# SPECIALIZE drawChildUpdateInt
   :: HydrationDomBuilderEnv DomTimeline HydrationM
-  -> (IORef (ChildReadyState k) -> JSM ())
   -> HydrationDomBuilderT s DomTimeline HydrationM v
-  -> DomRenderHookT DomTimeline HydrationM (TraverseChild DomTimeline HydrationM k v)
+  -> DomRenderHookT DomTimeline HydrationM (TraverseChild DomTimeline HydrationM v)
   #-}
 
 {-# INLINE mkHasFocus #-}

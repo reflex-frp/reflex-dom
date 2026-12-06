@@ -158,13 +158,10 @@ runHydrationWidgetWithHeadAndBodyWithFailure onFailure switchoverAction app = wi
     let hydrateDom :: DOM.Node -> HydrationWidget () c -> FloatingWidget () c
         hydrateDom n w = do
           delayed <- liftIO $ newIORef $ pure ()
-          unreadyChildren <- liftIO $ newIORef 0
           lift $ do
             let builderEnv = HydrationDomBuilderEnv
                   { _hydrationDomBuilderEnv_document = globalDoc
                   , _hydrationDomBuilderEnv_parent = Left $ toNode n
-                  , _hydrationDomBuilderEnv_unreadyChildren = unreadyChildren
-                  , _hydrationDomBuilderEnv_commitAction = pure ()
                   , _hydrationDomBuilderEnv_hydrationMode = hydrationMode
                   , _hydrationDomBuilderEnv_switchover = switchover
                   , _hydrationDomBuilderEnv_delayed = delayed
@@ -251,13 +248,10 @@ runImmediateWidgetWithHeadAndBody app = withJSContextSingletonMono $ \jsSing -> 
   (events, fc) <- liftIO . attachImmediateWidget $ \hydrationMode events -> do
     let go :: forall c. DOM.DocumentFragment -> Widget () c -> FloatingWidget () c
         go df w = do
-          unreadyChildren <- liftIO $ newIORef 0
           delayed <- liftIO $ newIORef $ pure ()
           let builderEnv = HydrationDomBuilderEnv
                 { _hydrationDomBuilderEnv_document = globalDoc
                 , _hydrationDomBuilderEnv_parent = Left $ toNode df
-                , _hydrationDomBuilderEnv_unreadyChildren = unreadyChildren
-                , _hydrationDomBuilderEnv_commitAction = pure () --TODO: possibly `replaceElementContents n f`
                 , _hydrationDomBuilderEnv_hydrationMode = hydrationMode
                 , _hydrationDomBuilderEnv_switchover = never
                 , _hydrationDomBuilderEnv_delayed = delayed
@@ -288,13 +282,10 @@ attachWidget' rootElement jsSing w = do
   doc <- getOwnerDocumentUnchecked rootElement
   df <- createDocumentFragment doc
   ((a, events), fc) <- liftIO . attachImmediateWidget $ \hydrationMode events -> do
-    unreadyChildren <- liftIO $ newIORef 0
     delayed <- liftIO $ newIORef $ pure ()
     let builderEnv = HydrationDomBuilderEnv
           { _hydrationDomBuilderEnv_document = toDocument doc
           , _hydrationDomBuilderEnv_parent = Left $ toNode df
-          , _hydrationDomBuilderEnv_unreadyChildren = unreadyChildren
-          , _hydrationDomBuilderEnv_commitAction = return () --TODO
           , _hydrationDomBuilderEnv_switchover = never
           , _hydrationDomBuilderEnv_delayed = delayed
           , _hydrationDomBuilderEnv_hydrationMode = hydrationMode

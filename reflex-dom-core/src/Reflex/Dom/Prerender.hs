@@ -104,7 +104,6 @@ instance (Adjustable t m, PrerenderBaseConstraints t m, ReflexHost t) => Prerend
     doc <- askDocument
     serverDf <- Document.createDocumentFragment doc -- server dom should not be mounted in the window's doc in hydration
     df <- Document.createDocumentFragment doc
-    unreadyChildren <- HydrationDomBuilderT $ asks _hydrationDomBuilderEnv_unreadyChildren
     immediateMode <- liftIO $ newIORef HydrationMode_Immediate
     delayed <- liftIO $ newIORef $ pure ()
     let clientEnv = env
@@ -114,8 +113,6 @@ instance (Adjustable t m, PrerenderBaseConstraints t m, ReflexHost t) => Prerend
         serverEnv = HydrationDomBuilderEnv
           { _hydrationDomBuilderEnv_document = doc
           , _hydrationDomBuilderEnv_parent = Left $ DOM.toNode serverDf
-          , _hydrationDomBuilderEnv_unreadyChildren = unreadyChildren
-          , _hydrationDomBuilderEnv_commitAction = pure ()
           , _hydrationDomBuilderEnv_delayed = delayed
           , _hydrationDomBuilderEnv_hydrationMode = immediateMode
           , _hydrationDomBuilderEnv_switchover = never
