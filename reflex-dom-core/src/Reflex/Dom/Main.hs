@@ -20,6 +20,7 @@ import Reflex.Adjustable.Class
 import Reflex.Class
 import Reflex.Dom.Builder.Immediate
 import Reflex.Dom.Class
+import Reflex.Host.Class (EventTrigger)
 import Reflex.PerformEvent.Base
 import Reflex.Spider (Global, Spider, SpiderHost, runSpiderHost)
 import Reflex.TriggerEvent.Base
@@ -36,7 +37,6 @@ import Data.ByteString (ByteString)
 import Data.Dependent.Sum (DSum (..))
 import Data.Foldable (for_)
 import Data.IORef
-import Data.Maybe
 import Data.Text (Text)
 import qualified Data.Text as T
 import Data.Text.Encoding
@@ -296,7 +296,7 @@ attachWidget' rootElement jsSing w = do
   liftIO $ processAsyncEvents events fc
   return (a, fc)
 
-type EventChannel = Chan [DSum (EventTriggerRef DomTimeline) TriggerInvocation]
+type EventChannel = Chan [DSum (EventTrigger DomTimeline) TriggerInvocation]
 
 {-# INLINABLE attachImmediateWidget #-}
 attachImmediateWidget
@@ -316,10 +316,7 @@ processAsyncEvents :: EventChannel -> FireCommand DomTimeline DomHost -> IO ()
 processAsyncEvents events fc = void $ forkIO $ forever $ do
   ers <- readChan events
   _ <- runDomHost $ do
-    mes <- liftIO $ forM ers $ \(EventTriggerRef er :=> TriggerInvocation a _) -> do
-      me <- readIORef er
-      return $ fmap (\e -> e :=> Identity a) me
-    runFireCommand fc (catMaybes mes)
+    runFireCommand fc [trigger :=> Identity a | trigger :=> TriggerInvocation a _ <- ers]
     liftIO $ forM_ ers $ \(_ :=> TriggerInvocation _ cb) -> cb
   return ()
 

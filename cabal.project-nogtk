@@ -8,8 +8,8 @@ package reflex-dom-core
 package reflex-dom
   flags: +use-warp -webkit2gtk +build-examples
 
--- reflex 0.11 is unreleased; this commit of develop comes before its host trigger changes
+-- reflex 0.11 is unreleased; this commit of develop has the first of its host trigger changes
 source-repository-package
   type: git
   location: https://github.com/reflex-frp/reflex.git
-  tag: 61a1c7d3da8715a38c6b1a90a6ec4704fcb8713d
+  tag: 1c4cf5082160b05b9bef0745080a9ec02dce0e8e
