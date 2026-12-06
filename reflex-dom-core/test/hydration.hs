@@ -1697,6 +1697,70 @@ tests withDebugging wdConfig caps _selenium = do
           el "ol" $ text "inner"
           text "after"
 
+  -- The observer runs after each animation frame and doesn't see detached
+  -- fragments, so a characterData or attributes record means 'dynText' or
+  -- 'elDynAttr' populated a replacement after it was attached.
+  session' "commit batching" $ do
+    let installObserver :: WD ()
+        installObserver = void $ (WD.executeJS [] $ T.concat
+          [ "window.__reflexDomBodyTexts = [];"
+          , "window.__reflexDomRecordTypes = [];"
+          , "var o = new MutationObserver(function (rs) {"
+          , "  rs.forEach(function (r) {"
+          , "    window.__reflexDomRecordTypes.push(r.type);"
+          , "  });"
+          , "  window.__reflexDomBodyTexts.push(document.body.textContent);"
+          , "});"
+          , "o.observe(document.body,"
+          , "  {childList: true, subtree: true, characterData: true,"
+          , "   attributes: true});"
+          , "return null;"
+          ] :: WD (Maybe ()))
+        readBodyTexts :: WD [Text]
+        readBodyTexts = WD.executeJS [] "return window.__reflexDomBodyTexts;"
+        readRecordTypes :: WD [Text]
+        readRecordTypes = WD.executeJS [] "return window.__reflexDomRecordTypes;"
+        isPopulating :: Text -> Bool
+        isPopulating mutationType = mutationType `elem` ["characterData", "attributes"]
+        replacingWidget
+          :: (forall m. TestWidget (SpiderTimeline Global) m => m ())
+          -> (([Text], [Text]) -> WD ())
+          -> WD ()
+        replacingWidget replacement check = do
+          replaceChan :: Chan () <- liftIO newChan
+          testWidget (checkBodyText "before") (do
+            installObserver
+            liftIO $ writeChan replaceChan ()
+            withRetry $ checkBodyText "after"
+            check =<< ((,) <$> readBodyTexts <*> readRecordTypes)) $ do
+            replace <- triggerEventWithChan replaceChan
+            void $ runWithReplace (text "before") $ replacement <$ replace
+    it "never exposes a half-populated replacement" $ runWD $
+      replacingWidget (dynText (constDyn "after")) $ \(bodyTexts, _) ->
+        -- Any other body text could have been on screen.
+        liftIO $ assertEqual
+          "an intermediate DOM state became externally visible during replacement"
+          [] (filter (`notElem` ["before", "after"]) bodyTexts)
+    it "populates a replacement subtree before attaching it" $ runWD $
+      replacingWidget
+        (elDynAttr "span" (constDyn ("data-marker" =: "x")) $
+           dynText (constDyn "after")) $ \(_, recordTypes) ->
+        liftIO $ assertEqual
+          ("a populating mutation was observed inside the document, so the "
+            ++ "replacement subtree was attached before it was populated")
+          [] (filter isPopulating recordTypes)
+    -- The same, with the nodes populated by a network that 'dyn' builds inside
+    -- the replacement.
+    it "populates a nested dynamic network before attaching its container" $ runWD $
+      replacingWidget
+        (void $ dyn $ constDyn $
+           elDynAttr "span" (constDyn ("data-marker" =: "x")) $
+             dynText (constDyn "after")) $ \(_, recordTypes) ->
+        liftIO $ assertEqual
+          ("a populating mutation was observed inside the document, so the "
+            ++ "container was attached before the network inside it was populated")
+          [] (filter isPopulating recordTypes)
+
   -- TODO: This test presupposes the exact set of labels that "dropdown" places in the "value" fields to distinguish options.
   -- This dependence on internal implementation details is undesirable in a test case, but seems fairly tricky to avoid.
   -- It seems expedient for the time being to expect this test case to be updated, should those implementation details ever change.
