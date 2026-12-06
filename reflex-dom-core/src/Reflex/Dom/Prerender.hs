@@ -37,7 +37,7 @@ import Data.Semigroup.Commutative
 import Data.Text (Text)
 import Data.Void
 import GHCJS.DOM.Types (MonadJSM)
-import Reflex hiding (askEvents)
+import Reflex hiding (askEnqueueTriggerInvocations)
 import Reflex.Dom.Builder.Class
 import Reflex.Dom.Builder.Hydratable
 import Reflex.Dom.Builder.Immediate
@@ -100,7 +100,7 @@ instance (Adjustable t m, PrerenderBaseConstraints t m, ReflexHost t) => Prerend
   -- client widget.
   prerender server client = do
     env <- HydrationDomBuilderT ask
-    events <- askEvents
+    enqueue <- askEnqueueTriggerInvocations
     doc <- askDocument
     serverDf <- Document.createDocumentFragment doc -- server dom should not be mounted in the window's doc in hydration
     df <- Document.createDocumentFragment doc
@@ -117,14 +117,14 @@ instance (Adjustable t m, PrerenderBaseConstraints t m, ReflexHost t) => Prerend
           , _hydrationDomBuilderEnv_hydrationMode = immediateMode
           , _hydrationDomBuilderEnv_switchover = never
           }
-    a0 <- lift $ runHydrationDomBuilderT server serverEnv events
+    a0 <- lift $ runHydrationDomBuilderT server serverEnv enqueue
     (a', trigger) <- newTriggerEvent
     getHydrationMode >>= \case
       HydrationMode_Immediate -> do
-        liftIO . trigger <=< lift $ runHydrationDomBuilderT client clientEnv events
+        liftIO . trigger <=< lift $ runHydrationDomBuilderT client clientEnv enqueue
         append $ DOM.toNode df
       HydrationMode_Hydrating -> addHydrationStep $ do
-        liftIO . trigger <=< lift $ runHydrationDomBuilderT client clientEnv events
+        liftIO . trigger <=< lift $ runHydrationDomBuilderT client clientEnv enqueue
         insertBefore df =<< deleteToPrerenderEnd doc
     holdDyn a0 a'
 
@@ -163,9 +163,7 @@ instance Monad m => MonadAtomicRef (UnrunnableT t m) where
 instance Monad m => HasDocument (UnrunnableT t m) where
   askDocument = unrunnable
 instance Monad m => TriggerEvent t (UnrunnableT t m) where
-  newTriggerEvent = unrunnable
-  newTriggerEventWithOnComplete = unrunnable
-  newEventWithLazyTriggerWithOnComplete _ = unrunnable
+  newTriggerEventWithSetup _ = unrunnable
 instance Monad m => MonadReflexCreateTrigger t (UnrunnableT t m) where
   newEventWithTrigger _ = unrunnable
   newFanEventWithTrigger _ = unrunnable
@@ -258,10 +256,6 @@ instance Prerender t m => Prerender t (InputDisabledT m) where
 instance Prerender t m => Prerender t (HydratableT m) where
   type Client (HydratableT m) = HydratableT (Client m)
   prerender (HydratableT server) (HydratableT client) = HydratableT $ prerender server client
-
-instance (Prerender t m, ReflexHost t) => Prerender t (PostBuildT t m) where
-  type Client (PostBuildT t m) = PostBuildT t (Client m)
-  prerender server client = PostBuildT $ prerender (runPostBuildT server) (runPostBuildT client)
 
 startMarker, endMarker :: Text
 startMarker = "prerender/start"

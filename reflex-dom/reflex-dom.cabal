@@ -68,7 +68,7 @@ library
   build-depends:
     base >= 4.7 && < 4.23,
     bytestring >= 0.10 && < 0.13,
-    reflex >= 0.10 && < 0.12,
+    reflex >= 0.11 && < 0.12,
     reflex-dom-core >= 0.8.1.0 && <0.9,
     text >= 1.2 && < 2.2
   if !(impl(ghcjs) || arch(javascript))

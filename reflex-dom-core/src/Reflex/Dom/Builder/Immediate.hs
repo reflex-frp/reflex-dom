@@ -60,7 +60,8 @@ module Reflex.Dom.Builder.Immediate
   , insertAfterPreviousNode
   , hydrateComment
   , askParent
-  , askEvents
+  , askEnqueueTriggerInvocations
+  , EnqueueTriggerInvocations
   , append
   , textNodeInternal
   , removeSubsequentNodes
@@ -170,7 +171,7 @@ import Reflex.Profiled
 import Reflex.Requester.Base
 import Reflex.Requester.Class
 import Reflex.Spider (Spider, SpiderHost, Global)
-import Reflex.TriggerEvent.Base hiding (askEvents)
+import Reflex.TriggerEvent.Base hiding (askEnqueueTriggerInvocations)
 import Reflex.TriggerEvent.Class
 
 import qualified Data.Dependent.Map as DMap
@@ -199,7 +200,7 @@ import qualified GHCJS.DOM.Window as Window
 import qualified GHCJS.DOM.WheelEvent as WheelEvent
 import qualified Reflex.Patch.DMapWithMove as PatchDMapWithMove
 import qualified Reflex.Patch.MapWithMove as PatchMapWithMove
-import qualified Reflex.TriggerEvent.Base as TriggerEventT (askEvents)
+import qualified Reflex.TriggerEvent.Base as TriggerEventT (askEnqueueTriggerInvocations)
 
 #ifndef USE_TEMPLATE_HASKELL
 import Data.Functor.Contravariant (phantom)
@@ -221,6 +222,10 @@ instance MonadJSM m => MonadJSM (DomRenderHookT t m) where
   {-# INLINABLE liftJSM' #-}
   liftJSM' = lift . liftJSM'
 #endif
+
+-- | Queues the trigger invocations of one call of a trigger function for the
+-- thread that runs the frames.
+type EnqueueTriggerInvocations t = [DSum (EventTrigger t) TriggerInvocation] -> IO ()
 
 data HydrationDomBuilderEnv t m = HydrationDomBuilderEnv
   { _hydrationDomBuilderEnv_document :: {-# UNPACK #-} !Document
@@ -284,14 +289,14 @@ localRunner (HydrationRunnerT m) s parent = do
 {-# INLINABLE runHydrationRunnerT #-}
 runHydrationRunnerT
   :: (MonadRef m, PerformEvent t m, MonadFix m, MonadReflexCreateTrigger t m, MonadJSM m, MonadJSM (Performable m))
-  => HydrationRunnerT t m a -> Maybe Node -> Node -> Chan [DSum (EventTrigger t) TriggerInvocation] -> m a
+  => HydrationRunnerT t m a -> Maybe Node -> Node -> EnqueueTriggerInvocations t -> m a
 runHydrationRunnerT m = runHydrationRunnerTWithFailure m (pure ())
 
 {-# INLINABLE runHydrationRunnerTWithFailure #-}
 runHydrationRunnerTWithFailure
   :: (MonadRef m, PerformEvent t m, MonadFix m, MonadReflexCreateTrigger t m, MonadJSM m, MonadJSM (Performable m))
-  => HydrationRunnerT t m a -> IO () -> Maybe Node -> Node -> Chan [DSum (EventTrigger t) TriggerInvocation] -> m a
-runHydrationRunnerTWithFailure (HydrationRunnerT m) onFailure s parent events = flip runDomRenderHookT events $ flip runReaderT parent $ do
+  => HydrationRunnerT t m a -> IO () -> Maybe Node -> Node -> EnqueueTriggerInvocations t -> m a
+runHydrationRunnerTWithFailure (HydrationRunnerT m) onFailure s parent enqueue = flip runDomRenderHookT enqueue $ flip runReaderT parent $ do
   (a, s') <- runStateT m (HydrationState s False)
   traverse_ removeSubsequentNodes $ _hydrationState_previousNode s'
   when (_hydrationState_failed s') $ liftIO $ putStrLn "reflex-dom warning: hydration failed: the DOM was not as expected at switchover time. This may be due to invalid HTML which the browser has altered upon parsing, some external JS altering the DOM, or the page being served from an outdated cache."
@@ -350,10 +355,10 @@ newtype DomRenderHookT t m a = DomRenderHookT { unDomRenderHookT :: RequesterT t
 runDomRenderHookT
   :: (MonadFix m, PerformEvent t m, MonadReflexCreateTrigger t m, MonadJSM (Performable m))
   => DomRenderHookT t m a
-  -> Chan [DSum (EventTrigger t) TriggerInvocation]
+  -> EnqueueTriggerInvocations t
   -> m a
-runDomRenderHookT (DomRenderHookT a) events = do
-  flip runTriggerEventT events $ do
+runDomRenderHookT (DomRenderHookT a) enqueue = do
+  flip runTriggerEventT enqueue $ do
     rec (result, req) <- runRequesterT a rsp
         rsp <- performEventAsync $ ffor req $ \rm f -> liftJSM $ runInAnimationFrame f $
           traverseRequesterData (fmap Identity) rm
@@ -384,7 +389,7 @@ runHydrationDomBuilderT
      )
   => HydrationDomBuilderT s t m a
   -> HydrationDomBuilderEnv t m
-  -> Chan [DSum (EventTrigger t) TriggerInvocation]
+  -> EnqueueTriggerInvocations t
   -> m a
 runHydrationDomBuilderT (HydrationDomBuilderT a) env = runDomRenderHookT (runReaderT a env)
 
@@ -400,9 +405,9 @@ askParent = HydrationRunnerT ask
 getParent :: MonadIO m => HydrationDomBuilderT s t m DOM.Node
 getParent = either pure (liftIO . readIORef) =<< HydrationDomBuilderT (asks _hydrationDomBuilderEnv_parent)
 
-{-# INLINABLE askEvents #-}
-askEvents :: Monad m => HydrationDomBuilderT s t m (Chan [DSum (EventTrigger t) TriggerInvocation])
-askEvents = HydrationDomBuilderT . lift . DomRenderHookT . lift $ TriggerEventT.askEvents
+{-# INLINABLE askEnqueueTriggerInvocations #-}
+askEnqueueTriggerInvocations :: Monad m => HydrationDomBuilderT s t m (EnqueueTriggerInvocations t)
+askEnqueueTriggerInvocations = HydrationDomBuilderT . lift . DomRenderHookT . lift $ TriggerEventT.askEnqueueTriggerInvocations
 
 {-# INLINABLE localEnv #-}
 localEnv :: Monad m => (HydrationDomBuilderEnv t m -> HydrationDomBuilderEnv t m) -> HydrationDomBuilderT s t m a -> HydrationDomBuilderT s t m a
@@ -549,12 +554,12 @@ collectUpToGivenParent currentParent s e = do
 {-# INLINE wrap #-}
 wrap
   :: forall s m er t. (MonadJSM m, DomRenderHook t m, EventSpec s ~ GhcjsEventSpec)
-  => Chan [DSum (EventTrigger t) TriggerInvocation]
+  => EnqueueTriggerInvocations t
   -> TriggerSelector t (WrapArg er EventName)
   -> DOM.Element
   -> RawElementConfig er t s
   -> m ()
-wrap events triggers e cfg = do
+wrap enqueue triggers e cfg = do
   forM_ (_rawElementConfig_modifyAttributes cfg) $ \modifyAttrs -> requestDomAction_ $ ffor modifyAttrs $ imapM_ $ \(AttributeName mAttrNamespace n) mv -> case mAttrNamespace of
     Nothing -> maybe (removeAttribute e n) (setAttribute e n) mv
     Just ns -> maybe (removeAttributeNS e (Just ns) n) (setAttributeNS e (Just ns) n) mv
@@ -568,10 +573,10 @@ wrap events triggers e cfg = do
         Propagation_Stop -> withIsEvent en DOM.stopPropagation
         Propagation_StopImmediate -> withIsEvent en DOM.stopImmediatePropagation
       mv <- liftJSM k --TODO: Only do this when the event is subscribed
-      liftIO $ forM_ mv $ \v -> writeChan events [selectTrigger triggers (WrapArg en) :=> TriggerInvocation v (return ())]
+      liftIO $ forM_ mv $ \v -> enqueue [selectTrigger triggers (WrapArg en) :=> TriggerInvocation v (return ())]
 
 {-# SPECIALIZE wrap
-  :: Chan [DSum (EventTrigger DomTimeline) TriggerInvocation]
+  :: EnqueueTriggerInvocations DomTimeline
   -> TriggerSelector DomTimeline (WrapArg er EventName)
   -> DOM.Element
   -> RawElementConfig er DomTimeline HydrationDomSpace
@@ -579,7 +584,7 @@ wrap events triggers e cfg = do
   #-}
 
 {-# SPECIALIZE wrap
-  :: Chan [DSum (EventTrigger DomTimeline) TriggerInvocation]
+  :: EnqueueTriggerInvocations DomTimeline
   -> TriggerSelector DomTimeline (WrapArg er EventName)
   -> DOM.Element
   -> RawElementConfig er DomTimeline GhcjsDomSpace
@@ -591,12 +596,12 @@ triggerBody
   :: forall s er t x. EventSpec s ~ GhcjsEventSpec
   => DOM.JSContextRef
   -> RawElementConfig er t s
-  -> Chan [DSum (EventTrigger t) TriggerInvocation]
+  -> EnqueueTriggerInvocations t
   -> DOM.Element
   -> WrapArg er EventName x
   -> EventTrigger t x
   -> IO (IO ())
-triggerBody ctx cfg events e (WrapArg en) t
+triggerBody ctx cfg enqueue e (WrapArg en) t
   -- 'wrap' installed a listener for this name that lives as long as the element
   | DMap.member en filters = pure (pure ())
   | otherwise = (`runJSM` ctx) <$> (`runJSM` ctx) (elementOnEventName en e $ do
@@ -604,7 +609,7 @@ triggerBody ctx cfg events e (WrapArg en) t
     mv <- lift $ unGhcjsEventHandler handler (en, GhcjsDomEvent evt)
     case mv of
       Nothing -> return ()
-      Just v -> liftIO $ writeChan events [t :=> TriggerInvocation v (return ())])
+      Just v -> liftIO $ enqueue [t :=> TriggerInvocation v (return ())])
   where
     -- Note: this needs to be done strictly and outside of the newFanEventWithTrigger, so that the newFanEventWithTrigger doesn't
     -- retain the entire cfg, which can cause a cyclic dependency that the GC won't be able to clean up
@@ -615,7 +620,7 @@ triggerBody ctx cfg events e (WrapArg en) t
 {-# SPECIALIZE triggerBody
   :: DOM.JSContextRef
   -> RawElementConfig er DomTimeline HydrationDomSpace
-  -> Chan [DSum (EventTrigger DomTimeline) TriggerInvocation]
+  -> EnqueueTriggerInvocations DomTimeline
   -> DOM.Element
   -> WrapArg er EventName x
   -> EventTrigger DomTimeline x
@@ -625,7 +630,7 @@ triggerBody ctx cfg events e (WrapArg en) t
 {-# SPECIALIZE triggerBody
   :: DOM.JSContextRef
   -> RawElementConfig er DomTimeline GhcjsDomSpace
-  -> Chan [DSum (EventTrigger DomTimeline) TriggerInvocation]
+  -> EnqueueTriggerInvocations DomTimeline
   -> DOM.Element
   -> WrapArg er EventName x
   -> EventTrigger DomTimeline x
@@ -716,15 +721,15 @@ elementImmediate
 elementImmediate elementTag cfg child = do
   doc <- askDocument
   ctx <- askJSM
-  events <- askEvents
+  enqueue <- askEnqueueTriggerInvocations
   parent <- getParent
   e <- makeElement doc elementTag cfg
   appendChild_ parent e
   -- Run the child builder with updated parent and previous sibling references
   result <- localEnv (\env -> env { _hydrationDomBuilderEnv_parent = Left $ toNode e }) child
   let rawCfg = extractRawElementConfig cfg
-  (es, triggers) <- newFanEventWithTrigger $ triggerBody ctx rawCfg events e
-  wrap events triggers e rawCfg
+  (es, triggers) <- newFanEventWithTrigger $ triggerBody ctx rawCfg enqueue e
+  wrap enqueue triggers e rawCfg
   return (Element es e, result)
 
 {-# SPECIALIZE elementImmediate
@@ -797,7 +802,7 @@ hydrateElement
   -> HydrationDomBuilderT HydrationDomSpace t m ((Element er HydrationDomSpace t, a), IORef DOM.Element)
 hydrateElement elementTag cfg child = do
   ctx <- askJSM
-  events <- askEvents
+  enqueue <- askEnqueueTriggerInvocations
   -- Schedule everything for after the build, except for getting the result itself
   parentRef <- liftIO $ newIORef $ error "Parent not yet initialized"
   e' <- liftIO $ newIORef $ error "hydrateElement: Element not yet initialized"
@@ -829,7 +834,7 @@ hydrateElement elementTag cfg child = do
       e <- readMVar hydratedElement
       bracketOnError
         -- Run the setup, acquiring the cleanup action
-        (triggerBody ctx rawCfg events e (WrapArg en) t)
+        (triggerBody ctx rawCfg enqueue e (WrapArg en) t)
         -- Run the cleanup, if we have it - but only when an exception is
         -- raised (we might get killed between acquiring the cleanup action
         -- from 'triggerBody' and putting it in the MVar)
@@ -869,7 +874,7 @@ hydrateElement elementTag cfg child = do
     -- Update the parent node used by the children
     liftIO $ writeIORef parentRef $ toNode e
     liftIO $ writeIORef e' e
-    wrap events triggers e rawCfg
+    wrap enqueue triggers e rawCfg
     liftIO $ putMVar hydratedElement e
     localRunner childDom Nothing $ toNode e
   return ((Element es (), result), e')
@@ -1455,10 +1460,10 @@ instance SupportsHydrationDomBuilder t m => DomBuilder t (HydrationDomBuilderT G
   selectElement = selectElementImmediate
   placeRawElement = append . toNode
   wrapRawElement e rawCfg = do
-    events <- askEvents
+    enqueue <- askEnqueueTriggerInvocations
     ctx <- askJSM
-    (es, triggers) <- newFanEventWithTrigger $ triggerBody ctx rawCfg events e
-    wrap events triggers e rawCfg
+    (es, triggers) <- newFanEventWithTrigger $ triggerBody ctx rawCfg enqueue e
+    wrap enqueue triggers e rawCfg
     pure $ Element es e
 
 data FragmentState
@@ -1968,20 +1973,12 @@ instance MonadReflexCreateTrigger t m => MonadReflexCreateTrigger t (HydrationDo
   newFanEventWithTrigger f = lift $ newFanEventWithTrigger f
 
 instance (Monad m, MonadReflexCreateTrigger t m) => TriggerEvent t (HydrationDomBuilderT s t m) where
-  {-# INLINABLE newTriggerEvent #-}
-  newTriggerEvent = HydrationDomBuilderT . lift $ newTriggerEvent
-  {-# INLINABLE newTriggerEventWithOnComplete #-}
-  newTriggerEventWithOnComplete = HydrationDomBuilderT . lift $ newTriggerEventWithOnComplete
-  {-# INLINABLE newEventWithLazyTriggerWithOnComplete #-}
-  newEventWithLazyTriggerWithOnComplete f = HydrationDomBuilderT . lift $ newEventWithLazyTriggerWithOnComplete f
+  {-# INLINABLE newTriggerEventWithSetup #-}
+  newTriggerEventWithSetup setup = HydrationDomBuilderT . lift $ newTriggerEventWithSetup setup
 
 instance (Monad m, MonadReflexCreateTrigger t m) => TriggerEvent t (DomRenderHookT t m) where
-  {-# INLINABLE newTriggerEvent #-}
-  newTriggerEvent = DomRenderHookT . lift $ newTriggerEvent
-  {-# INLINABLE newTriggerEventWithOnComplete #-}
-  newTriggerEventWithOnComplete = DomRenderHookT . lift $ newTriggerEventWithOnComplete
-  {-# INLINABLE newEventWithLazyTriggerWithOnComplete #-}
-  newEventWithLazyTriggerWithOnComplete f = DomRenderHookT . lift $ newEventWithLazyTriggerWithOnComplete f
+  {-# INLINABLE newTriggerEventWithSetup #-}
+  newTriggerEventWithSetup setup = DomRenderHookT . lift $ newTriggerEventWithSetup setup
 
 instance MonadRef m => MonadRef (HydrationDomBuilderT s t m) where
   type Ref (HydrationDomBuilderT s t m) = Ref m
@@ -2359,12 +2356,12 @@ wrapDomEvent el elementOnevent getValue = wrapDomEventMaybe el elementOnevent $ 
 {-# INLINABLE subscribeDomEvent #-}
 subscribeDomEvent :: (EventM e event () -> JSM (JSM ()))
                   -> EventM e event (Maybe a)
-                  -> Chan [DSum trigger TriggerInvocation]
+                  -> ([DSum trigger TriggerInvocation] -> IO ())
                   -> trigger a
                   -> JSM (JSM ())
-subscribeDomEvent elementOnevent getValue eventChan et = elementOnevent $ do
+subscribeDomEvent elementOnevent getValue enqueue et = elementOnevent $ do
   mv <- getValue
-  forM_ mv $ \v -> liftIO $ writeChan eventChan [et :=> TriggerInvocation v (return ())]
+  forM_ mv $ \v -> liftIO $ enqueue [et :=> TriggerInvocation v (return ())]
 
 {-# INLINABLE wrapDomEventMaybe #-}
 wrapDomEventMaybe :: (TriggerEvent t m, MonadJSM m)
@@ -2386,9 +2383,9 @@ wrapDomEventsMaybe :: (MonadJSM m, MonadReflexCreateTrigger t m)
                    -> ImmediateDomBuilderT t m (EventSelector t (WrapArg f EventName))
 wrapDomEventsMaybe target handlers onEventName = do
   ctx <- askJSM
-  eventChan <- askEvents
+  enqueue <- askEnqueueTriggerInvocations
   (e, _) <- lift $ newFanEventWithTrigger $ \(WrapArg en) -> withIsEvent en
-    (((`runJSM` ctx) <$>) . (`runJSM` ctx) . subscribeDomEvent (onEventName en target) (handlers en) eventChan)
+    (((`runJSM` ctx) <$>) . (`runJSM` ctx) . subscribeDomEvent (onEventName en target) (handlers en) enqueue)
   return $! e
 
 {-# INLINABLE getKeyEvent #-}

@@ -113,12 +113,8 @@ instance MonadHold t m => MonadHold t (StaticDomBuilderT t m) where
   headE = lift . headE
 
 instance (Monad m, Reflex t) => TriggerEvent t (StaticDomBuilderT t m) where
-  {-# INLINABLE newTriggerEvent #-}
-  newTriggerEvent = return (never, const $ return ())
-  {-# INLINABLE newTriggerEventWithOnComplete #-}
-  newTriggerEventWithOnComplete = return (never, \_ _ -> return ())
-  {-# INLINABLE newEventWithLazyTriggerWithOnComplete #-}
-  newEventWithLazyTriggerWithOnComplete _ = return never
+  {-# INLINABLE newTriggerEventWithSetup #-}
+  newTriggerEventWithSetup _ = return (never, \_ _ -> return ())
 
 instance MonadRef m => MonadRef (StaticDomBuilderT t m) where
   type Ref (StaticDomBuilderT t m) = Ref m

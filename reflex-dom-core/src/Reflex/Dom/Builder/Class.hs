@@ -38,8 +38,6 @@ import Reflex.Dom.Builder.Class.TH
 import Reflex.BehaviorWriter.Base
 import Reflex.DynamicWriter.Base
 import Reflex.EventWriter.Base
-import Reflex.PerformEvent.Class
-import Reflex.PostBuild.Base
 import Reflex.Query.Base
 import Reflex.Query.Class
 import Reflex.Requester.Base
@@ -551,15 +549,6 @@ instance HasNamespace (ElementConfig er t m) where
   {-# INLINABLE namespace #-}
   namespace = elementConfig_namespace
 
-instance (DomBuilder t m, PerformEvent t m, MonadFix m, MonadHold t m) => DomBuilder t (PostBuildT t m) where
-  type DomBuilderSpace (PostBuildT t m) = DomBuilderSpace m
-  wrapRawElement e = lift . wrapRawElement e
-
-instance (MountableDomBuilder t m, PerformEvent t m, MonadFix m, MonadHold t m) => MountableDomBuilder t (PostBuildT t m) where
-  type DomFragment (PostBuildT t m) = DomFragment m
-  buildDomFragment = liftThrough buildDomFragment
-  mountDomFragment f0 f' = lift $ mountDomFragment f0 f'
-
 instance (DomBuilder t m, Monoid w, MonadHold t m) => DomBuilder t (DynamicWriterT t w m) where
   type DomBuilderSpace (DynamicWriterT t w m) = DomBuilderSpace m
   textNode = liftTextNode
@@ -721,7 +710,6 @@ deriving instance DomRenderHook t m => DomRenderHook t (BehaviorWriterT t w m)
 deriving instance DomRenderHook t m => DomRenderHook t (EventWriterT t w m)
 deriving instance DomRenderHook t m => DomRenderHook t (DynamicWriterT t w m)
 deriving instance DomRenderHook t m => DomRenderHook t (RequesterT t req rsp m)
-deriving instance DomRenderHook t m => DomRenderHook t (PostBuildT t m)
 deriving instance DomRenderHook t m => DomRenderHook t (QueryT t q m)
 
 {-# DEPRECATED liftElementConfig "Use 'id' instead; this function is no longer necessary" #-}
@@ -742,7 +730,6 @@ class Monad m => HasDocument m where
 instance HasDocument m => HasDocument (ReaderT r m)
 instance HasDocument m => HasDocument (EventWriterT t w m)
 instance HasDocument m => HasDocument (DynamicWriterT t w m)
-instance HasDocument m => HasDocument (PostBuildT t m)
 instance HasDocument m => HasDocument (RequesterT t request response m)
 instance HasDocument m => HasDocument (QueryT t q m)
 
