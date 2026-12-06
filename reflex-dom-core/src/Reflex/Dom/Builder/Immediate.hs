@@ -180,7 +180,7 @@ import Reflex.TriggerEvent.Base hiding (askEvents)
 import Reflex.TriggerEvent.Class
 
 import qualified Data.Dependent.Map as DMap
-import qualified Data.FastMutableIntMap as FastMutableIntMap
+import qualified Reflex.Patch.IntMap as PatchIntMap
 import qualified Data.IntMap.Strict as IntMap
 import qualified Data.Map as Map
 import qualified Data.Text as T
@@ -1786,7 +1786,7 @@ traverseIntMapWithKeyWithAdjust' = do
               writeIORef sRef $ ChildReadyState_Unready Nothing
               return ()
         p' <- PatchIntMap <$> IntMap.traverseWithKey new pInner
-        _ <- IntMap.traverseWithKey delete $ FastMutableIntMap.getDeletions p old
+        _ <- IntMap.traverseWithKey delete $ PatchIntMap.getDeletions p old
         return $ applyAlways p' old
   hoistTraverseIntMapWithKeyWithAdjust traverseIntMapWithKeyWithAdjust updateChildUnreadiness $ \placeholders lastPlaceholder (PatchIntMap p) -> do
     phs <- liftIO $ readIORef placeholders
