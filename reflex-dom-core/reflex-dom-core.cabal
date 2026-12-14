@@ -72,7 +72,7 @@ flag hlint-tests
 library
   hs-source-dirs: src
   build-depends:
-    aeson >= 0.8 && < 2.3,
+    aeson >= 0.8 && < 2.4,
     base >= 4.7 && < 4.23,
     bifunctors >= 4.2 && < 6,
     bimap >= 0.3 && < 0.6,
