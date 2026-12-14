@@ -3,6 +3,7 @@
 ## Unreleased
 
 * Pin the patched JSaddle-Warp sender in repository Cabal and Nix builds.
+* Allow aeson 2.3.
 
 ## 0.6.3.4
 
