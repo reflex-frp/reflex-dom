@@ -78,6 +78,8 @@ import Test.WebDriver (WD(..))
 import qualified Data.ByteString.Lazy as LBS
 import qualified Data.Dependent.Map as DMap
 import qualified Data.IntMap as IntMap
+import qualified Data.Map as Map
+import qualified Data.Set as Set
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import qualified GHCJS.DOM.File as File
@@ -1025,6 +1027,25 @@ tests withDebugging wdConfig caps _selenium = do
             (e, ()) <- selectElement def { _selectElementConfig_setValue = Just setValue' } options
             performEvent_ $ liftIO . writeRef valueByUIRef <$> _selectElement_change e
             performEvent_ $ liftIO . writeRef valueRef <$> updated (_selectElement_value e)
+
+  session' "xhr" $ do
+    it "only reports requested response headers that the server sent" $ runWD $ do
+      headersRef <- newRef Nothing
+      let requested = Set.fromList ["Server", "X-Not-Sent"]
+          request hs = xhrRequest "GET" "/" $ def & xhrRequestConfig_responseHeaders .~ hs
+          checkHeaders = withRetry $ do
+            Just (onlyHeaders, allHeaders) <- readRef headersRef
+            -- "Server" is set by warp; "X-Not-Sent" is not sent at all
+            Map.keys onlyHeaders `shouldBe` ["Server"]
+            -- OnlyHeaders agrees with the matching subset of AllHeaders
+            onlyHeaders `shouldBe` Map.restrictKeys allHeaders requested
+      testWidget (pure ()) checkHeaders $ prerender_ (pure ()) $ do
+        pb <- getPostBuild
+        onlyRsp <- performRequestAsync $ request (OnlyHeaders requested) <$ pb
+        allRsp <- performRequestAsync $ request AllHeaders <$ onlyRsp
+        onlyHeaders <- hold mempty $ _xhrResponse_headers <$> onlyRsp
+        performEvent_ $ ffor (attach onlyHeaders allRsp) $ \(o, a) ->
+          liftIO $ writeRef headersRef $ Just (o, _xhrResponse_headers a)
 
   session' "prerender" $ do
     it "works in simple case" $ runWD $ do
