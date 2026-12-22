@@ -83,7 +83,13 @@ xmlHttpRequestGetAllResponseHeaders = getAllResponseHeaders
 
 xmlHttpRequestGetResponseHeader :: (ToJSString header, MonadJSM m)
                                 => XMLHttpRequest -> header -> m Text
-xmlHttpRequestGetResponseHeader self header = fromMaybe "" <$> getResponseHeader self header
+xmlHttpRequestGetResponseHeader self header = fromMaybe "" <$> xmlHttpRequestGetResponseHeaderMaybe self header
+
+-- | Like 'xmlHttpRequestGetResponseHeader', but returns 'Nothing' when the
+-- response does not contain the header, instead of an empty string.
+xmlHttpRequestGetResponseHeaderMaybe :: (ToJSString header, MonadJSM m)
+                                     => XMLHttpRequest -> header -> m (Maybe Text)
+xmlHttpRequestGetResponseHeaderMaybe = getResponseHeader
 
 xmlHttpRequestOverrideMimeType :: (ToJSString override, MonadJSM m) => XMLHttpRequest -> override -> m ()
 xmlHttpRequestOverrideMimeType = overrideMimeType

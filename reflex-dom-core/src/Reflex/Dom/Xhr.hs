@@ -203,7 +203,7 @@ data XhrResponse
                  }
 
 data XhrResponseHeaders =
-    OnlyHeaders (Set.Set (CI Text)) -- ^ Parse a subset of headers from the XHR Response
+    OnlyHeaders (Set.Set (CI Text)) -- ^ Parse a subset of headers from the XHR Response. Headers the response does not contain are left out.
   | AllHeaders -- ^ Parse all headers from the XHR Response
   deriving (Show, Read, Eq, Ord)
 
@@ -274,7 +274,7 @@ newXMLHttpRequestWithError req cb = do
         h <- case _xhrRequestConfig_responseHeaders c of
           AllHeaders -> parseAllHeadersString <$>
             xmlHttpRequestGetAllResponseHeaders xhr
-          OnlyHeaders xs -> traverse (xmlHttpRequestGetResponseHeader xhr)
+          OnlyHeaders xs -> Map.mapMaybe id <$> traverse (xmlHttpRequestGetResponseHeaderMaybe xhr)
             (Map.fromSet CI.original xs)
         _ <- liftJSM $ cb $ Right
              XhrResponse { _xhrResponse_status = status
