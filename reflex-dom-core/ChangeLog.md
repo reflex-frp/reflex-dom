@@ -3,6 +3,7 @@
 ## 0.9.0.0
 
 * Fix hydration of keyed collections (`traverseDMapWithKeyWithAdjust`, `traverseIntMapWithKeyWithAdjust`, `traverseDMapWithKeyWithAdjustWithMove`, and so `listWithKey`, `listHoldWithKey`, `simpleList`, etc.) that are patched before switchover, for example at `postBuild`. Their server-rendered children were deleted after hydration whenever the DOM update for such a patch ran after the hydration pass, which always happens with the wasm and JavaScript backends.
+* Under jsaddle, `removeSubsequentNodes`, `extractBetweenExclusive` and `extractUpTo` no longer wait for the page at every sibling node. This made replacing the content of a `dyn` or `widgetHold` very slow over jsaddle-warp.
 * Allow aeson 2.3.
 * Build with ghcjs-dom 0.10 / jsaddle-dom 0.10 (bindings regenerated from
   current specifications).  The `EventType` family follows the
