@@ -2,7 +2,7 @@
 
 ## 0.7.0.0
 
-* Pin the patched JSaddle-Warp sender in repository Cabal and Nix builds.
+* Require jsaddle-warp >= 0.9.9.7 with the `use-warp` flag. Before that version, a WebSocket send could block the batch loop ([ghcjs/jsaddle#172](https://github.com/ghcjs/jsaddle/pull/172)).
 * Allow aeson 2.3.
 * Build with reflex-dom-core 0.9 (ghcjs-dom / jsaddle-dom 0.10, with
   bindings regenerated from current specifications).  reflex-dom

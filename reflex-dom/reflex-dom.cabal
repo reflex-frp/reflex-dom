@@ -75,7 +75,7 @@ library
     if flag(use-warp)
       build-depends:
         jsaddle >= 0.9.6 && < 0.10,
-        jsaddle-warp >= 0.9.6 && < 0.10
+        jsaddle-warp >= 0.9.9.7 && < 0.10
     else
       if os(osx) || os(ios)
         build-depends:
