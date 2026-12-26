@@ -14,6 +14,9 @@ if os(linux) || os(osx)
 package reflex-dom
   flags: +build-examples
 
+-- hspec-webdriver 1.2.2 imports Test.WebDriver.Session, which webdriver 0.13 removed
+constraints: webdriver < 0.13
+
 -- https://github.com/haskellari/splitmix/pull/73
 -- https://github.com/haskellari/splitmix/pull/75
 source-repository-package
