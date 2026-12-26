@@ -14,12 +14,23 @@ if os(linux) || os(osx)
 package reflex-dom
   flags: +build-examples
 
--- https://github.com/haskellari/splitmix/pull/73
--- https://github.com/haskellari/splitmix/pull/75
-source-repository-package
-  type: git
-  location: https://github.com/alexfmpe/splitmix
-  tag: bd53859c0f41d12f16c3f44fee52f5e9aae26243
+-- hspec-webdriver 1.2.2 imports Test.WebDriver.Session, which webdriver 0.13 removed
+constraints: webdriver < 0.13
+
+if impl(ghc == 9.14.*)
+  allow-newer:
+    -- Unmerged: https://github.com/obsidiansystems/dependent-sum-template/pull/15
+    dependent-sum-template:template-haskell,
+    which:template-haskell,
+    which:base,
+
+if impl(ghc < 9.14)
+  -- https://github.com/haskellari/splitmix/pull/73
+  -- https://github.com/haskellari/splitmix/pull/75
+  source-repository-package
+    type: git
+    location: https://github.com/alexfmpe/splitmix
+    tag: bd53859c0f41d12f16c3f44fee52f5e9aae26243
 
 -- https://github.com/ghcjs/jsaddle/pull/172
 source-repository-package
