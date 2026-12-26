@@ -68,14 +68,14 @@ library
   build-depends:
     base >= 4.7 && < 4.23,
     bytestring >= 0.10 && < 0.13,
-    reflex >= 0.8 && < 1,
+    reflex >= 0.8 && < 0.11,
     reflex-dom-core >= 0.9.0.0 && <0.10,
     text >= 1.2 && < 2.2
   if !(impl(ghcjs) || arch(javascript))
     if flag(use-warp)
       build-depends:
         jsaddle >= 0.9.6 && < 0.10,
-        jsaddle-warp >= 0.9.6 && < 0.10
+        jsaddle-warp >= 0.9.9.7 && < 0.10
     else
       if os(osx) || os(ios)
         build-depends:

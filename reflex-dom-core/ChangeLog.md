@@ -2,8 +2,10 @@
 
 ## 0.9.0.0
 
-* Use the patched JSaddle-Warp sender in repository test builds.
 * Fix hydration of keyed collections (`traverseDMapWithKeyWithAdjust`, `traverseIntMapWithKeyWithAdjust`, `traverseDMapWithKeyWithAdjustWithMove`, and so `listWithKey`, `listHoldWithKey`, `simpleList`, etc.) that are patched before switchover, for example at `postBuild`. Their server-rendered children were deleted after hydration whenever the DOM update for such a patch ran after the hydration pass, which always happens with the wasm and JavaScript backends.
+* Under jsaddle, `removeSubsequentNodes`, `extractBetweenExclusive` and `extractUpTo` no longer wait for the page at every sibling node. This made replacing the content of a `dyn` or `widgetHold` very slow over jsaddle-warp.
+* Under jsaddle, DOM updates no longer wait for the page when they request an animation frame. The wait blocked the thread that fires the app's events, for a round trip per batch of updates, or forever when the page was gone.
+* Require reflex < 0.11, because reflex 0.11 removes `EventTriggerRef` and changes the host API.
 * Allow aeson 2.3.
 * Build with ghcjs-dom 0.10 / jsaddle-dom 0.10 (bindings regenerated from
   current specifications).  The `EventType` family follows the

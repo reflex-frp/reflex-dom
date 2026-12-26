@@ -27,7 +27,6 @@
 {-# LANGUAGE ForeignFunctionInterface #-}
 {-# LANGUAGE JavaScriptFFI #-}
 #endif
-{-# LANGUAGE ViewPatterns #-}
 
 -- | This is a builder to be used on the client side. It can be run in two modes:
 --
@@ -159,7 +158,7 @@ import GHCJS.DOM.Node (appendChild_, getOwnerDocumentUnchecked, getParentNodeUnc
 import GHCJS.DOM.Types (liftJSM, askJSM, runJSM, JSM, MonadJSM, FocusEvent, IsElement, IsEvent, IsNode, Node, TouchEvent, WheelEvent, uncheckedCastTo)
 import GHCJS.DOM.UIEvent
 #ifndef ghcjs_HOST_OS
-import qualified Language.Javascript.JSaddle as JS
+import GHCJS.DOM.Range (deleteContents, extractContents, newRange, selectNodeContents, setEndBefore, setStartAfter, setStartBefore)
 #endif
 import Reflex.Adjustable.Class
 import Reflex.Class as Reflex
@@ -185,7 +184,6 @@ import qualified Data.FastMutableIntMap as FastMutableIntMap
 import qualified Data.IntMap.Strict as IntMap
 import qualified Data.Map as Map
 import qualified Data.Text as T
-import qualified GHCJS.DOM as DOM
 import qualified GHCJS.DOM.DataTransfer as DataTransfer
 import qualified GHCJS.DOM.EventTargetClosures as DOMEvents
 import qualified GHCJS.DOM.DocumentOrShadowRoot as Document
@@ -371,7 +369,7 @@ runDomRenderHookT (DomRenderHookT a) events = do
           traverseRequesterData (fmap Identity) rm
     return result
   where
-    runInAnimationFrame f x = void . DOM.inAnimationFrame' $ \_ -> do
+    runInAnimationFrame f x = inAnimationFrameWithoutRoundTrip $ \_ -> do
         v <- synchronously x
         void . liftIO $ f v
 
@@ -474,15 +472,11 @@ foreign import javascript unsafe
   removeSubsequentNodes_ :: DOM.Node -> IO ()
 removeSubsequentNodes n = liftJSM $ removeSubsequentNodes_ (toNode n)
 #else
-removeSubsequentNodes (toNode -> n) = liftJSM go
-  where
-    go = do
-      x <- n ^. JS.js ("nextSibling" :: Text)
-      JS.ghcjsPure (JS.isTruthy x) >>= \case
-        False -> pure ()
-        True -> do
-          _ <- n ^. JS.js ("parentNode" :: Text) . JS.js1 ("removeChild" :: Text) x
-          go
+removeSubsequentNodes n = liftJSM $ do
+  siblingRange <- newRange
+  selectNodeContents siblingRange =<< getParentNodeUnchecked n
+  setStartAfter siblingRange n
+  deleteContents siblingRange
 #endif
 
 -- | s and e must both be children of the same node and s must precede e;
@@ -507,15 +501,11 @@ foreign import javascript unsafe
   extractBetweenExclusive_ :: DOM.DocumentFragment -> DOM.Node -> DOM.Node -> IO ()
 extractBetweenExclusive df s e = liftJSM $ extractBetweenExclusive_ df (toNode s) (toNode e)
 #else
-extractBetweenExclusive df (toNode -> s) (toNode -> e) = liftJSM go
-  where
-    go = do
-      x <- s ^. JS.js ("nextSibling" :: Text)
-      JS.strictEqual e x >>= \case
-        True -> pure ()
-        False -> do
-          _ <- df ^. JS.js1 ("appendChild" :: Text) x
-          go
+extractBetweenExclusive df s e = liftJSM $ do
+  siblingRange <- newRange
+  setStartAfter siblingRange s
+  setEndBefore siblingRange e
+  appendChild_ df =<< extractContents siblingRange
 #endif
 
 -- | s and e must both be children of the same node and s must precede e;
@@ -538,14 +528,11 @@ foreign import javascript unsafe
   extractUpTo_ :: DOM.DocumentFragment -> DOM.Node -> DOM.Node -> IO ()
 extractUpTo df s e = liftJSM $ extractUpTo_ df (toNode s) (toNode e)
 #else
-extractUpTo df (JS.toJSVal -> s) (JS.toJSVal -> e) = liftJSM $ go s
-  where
-    go x = JS.strictEqual x e >>= \case
-      True -> pure ()
-      False -> do
-        y <- x ^. JS.js ("nextSibling" :: Text)
-        _ <- df ^. JS.js1 ("appendChild" :: Text) x
-        go (pure y)
+extractUpTo df s e = liftJSM $ do
+  siblingRange <- newRange
+  setStartBefore siblingRange s
+  setEndBefore siblingRange e
+  appendChild_ df =<< extractContents siblingRange
 #endif
 
 type SupportsHydrationDomBuilder t m = (Reflex t, MonadJSM m, MonadHold t m, MonadFix m, MonadReflexCreateTrigger t m, MonadRef m, Ref m ~ Ref JSM, Adjustable t m, PrimMonad m, PerformEvent t m, MonadJSM (Performable m))
