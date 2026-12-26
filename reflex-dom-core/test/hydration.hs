@@ -47,7 +47,7 @@ import Data.Functor.Identity
 import Data.Functor.Misc
 import Data.GADT.Compare.TH
 import Data.GADT.Show.TH
-import Data.IORef (IORef)
+import Data.IORef (IORef, newIORef, atomicModifyIORef')
 import Data.List (sort)
 import Data.Maybe
 import Data.Proxy
@@ -63,6 +63,7 @@ import Reflex.Patch.DMapWithMove
 import System.Directory
 import System.Environment
 import System.IO (stderr)
+import System.IO.Unsafe (unsafePerformIO)
 import System.IO.Silently
 import System.IO.Temp
 import System.Process
@@ -87,14 +88,17 @@ import qualified Test.WebDriver as WD
 import qualified Test.WebDriver.Capabilities as WD
 
 import Test.Util.ChromeFlags
-import Test.Util.UnshareNetwork
 
 chromium :: FilePath
 chromium = $(staticWhich "chromium")
 
-seleniumPort, jsaddlePort :: PortNumber
+seleniumPort :: PortNumber
 seleniumPort = 8000
-jsaddlePort = 8001
+
+-- Each test gets its own port, since Chrome's keep-alive connections and
+-- jsaddle's websocket reconnects can otherwise mix up consecutive tests.
+jsaddleBasePort :: PortNumber
+jsaddleBasePort = 20000
 
 -- TODO Remove orphan
 instance MonadRef WD where
@@ -150,7 +154,6 @@ deriving instance MonadFail WD
 
 main :: IO ()
 main = do
-  unshareNetwork
   isHeadless <- (== Nothing) <$> lookupEnv "NO_HEADLESS"
   withSandboxedChromeFlags isHeadless $ \chromeFlags -> do
     withSeleniumServer $ \selenium -> do
@@ -1820,6 +1823,10 @@ findElemsWithRetry = withRetry . WD.findElems
 getBody :: WD WD.Element
 getBody = WD.findElem $ WD.ByTag "body"
 
+{-# NOINLINE pageLoadCounter #-}
+pageLoadCounter :: IORef Int
+pageLoadCounter = unsafePerformIO $ newIORef 0
+
 withRetry :: forall a. WD a -> WD a
 withRetry a = wait 300
   where wait :: Int -> WD a
@@ -1899,14 +1906,16 @@ testWidgetDebug' hardFailure withDebugging beforeJS afterSwitchover bodyWidget =
         mainHydrationWidgetWithSwitchoverActionWithFailure' onFailure switchOverAction blank bodyWidget
         putStrLnDebug "syncPoint after mainHydrationWidgetWithSwitchoverAction"
         syncPoint
-  application <- liftIO $ jsaddleOr defaultConnectionOptions entryPoint $ \_ sendResponse -> do
-    putStrLnDebug "sending response"
+  application <- liftIO $ jsaddleOr defaultConnectionOptions entryPoint $ \request sendResponse -> do
+    putStrLnDebug $ "sending response for " <> TE.decodeUtf8 (rawPathInfo request <> rawQueryString request)
     r <- sendResponse $ responseLBS status200 [] $ "<!doctype html>\n" <> LBS.fromStrict html
     putStrLnDebug "sent response"
     return r
   waitJSaddle <- liftIO newEmptyMVar
-  let settings = foldr ($) Warp.defaultSettings
-        [ Warp.setPort $ fromIntegral $ toInteger jsaddlePort
+  testNumber <- liftIO $ atomicModifyIORef' pageLoadCounter $ \n -> (n + 1, n + 1)
+  let testJsaddlePort = jsaddleBasePort + fromIntegral testNumber
+      settings = foldr ($) Warp.defaultSettings
+        [ Warp.setPort $ fromIntegral $ toInteger testJsaddlePort
         , Warp.setBeforeMainLoop $ do
             putStrLnDebug "putting waitJSaddle"
             putMVar waitJSaddle ()
@@ -1918,8 +1927,8 @@ testWidgetDebug' hardFailure withDebugging beforeJS afterSwitchover bodyWidget =
   withAsync' jsaddleWarp $ do
     putStrLnDebug "taking waitJSaddle"
     liftIO $ takeMVar waitJSaddle
-    putStrLnDebug "opening page"
-    WD.openPage $ "http://localhost:" <> show jsaddlePort
+    putStrLnDebug $ "opening page on port " <> T.pack (show testJsaddlePort)
+    WD.openPage $ "http://localhost:" <> show testJsaddlePort
     putStrLnDebug "running beforeJS"
     a <- beforeJS
     putStrLnDebug "putting waitBeforeJS"
