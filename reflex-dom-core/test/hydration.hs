@@ -1763,6 +1763,22 @@ tests withDebugging wdConfig caps _selenium = do
           ("a populating mutation was observed inside the document, so the "
             ++ "container was attached before the network inside it was populated")
           [] (filter isPopulating recordTypes)
+    it "populates an inserted list item before attaching it" $ runWD $ do
+      insertChan :: Chan () <- liftIO newChan
+      testWidget (checkBodyText "before") (do
+        installObserver
+        liftIO $ writeChan insertChan ()
+        withRetry $ checkBodyText "beforeafter"
+        recordTypes <- readRecordTypes
+        liftIO $ assertEqual
+          ("a populating mutation was observed inside the document, so the "
+            ++ "list item was attached before it was populated")
+          [] (filter isPopulating recordTypes)) $ do
+        insert <- triggerEventWithChan insertChan
+        text "before"
+        void $ listHoldWithKey mempty ((0 :: Int) =: Just () <$ insert) $ \_ _ ->
+          elDynAttr "span" (constDyn ("data-marker" =: "x")) $
+            dynText (constDyn "after")
 
   -- TODO: This test presupposes the exact set of labels that "dropdown" places in the "value" fields to distinguish options.
   -- This dependence on internal implementation details is undesirable in a test case, but seems fairly tricky to avoid.
