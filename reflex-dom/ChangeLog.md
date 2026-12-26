@@ -3,6 +3,7 @@
 ## 0.7.0.0
 
 * Require jsaddle-warp >= 0.9.9.7 with the `use-warp` flag. Before that version, a WebSocket send could block the batch loop ([ghcjs/jsaddle#172](https://github.com/ghcjs/jsaddle/pull/172)).
+* Require reflex < 0.11, because reflex 0.11 removes `EventTriggerRef` and changes the host API.
 * Allow aeson 2.3.
 * Build with reflex-dom-core 0.9 (ghcjs-dom / jsaddle-dom 0.10, with
   bindings regenerated from current specifications).  reflex-dom
