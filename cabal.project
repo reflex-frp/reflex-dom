@@ -32,8 +32,8 @@ if impl(ghc < 9.14)
     location: https://github.com/alexfmpe/splitmix
     tag: bd53859c0f41d12f16c3f44fee52f5e9aae26243
 
--- reflex 0.11 is unreleased; this commit of develop has the first of its host trigger changes
+-- reflex 0.11.0.0 is not on Hackage yet
 source-repository-package
   type: git
   location: https://github.com/reflex-frp/reflex.git
-  tag: 1c4cf5082160b05b9bef0745080a9ec02dce0e8e
+  tag: e58274c5cf0738d51da69e5394762790d6351078

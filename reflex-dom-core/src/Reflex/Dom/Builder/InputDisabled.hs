@@ -68,7 +68,8 @@ disableElementConfig cfg = cfg
 deriving instance TriggerEvent t m => TriggerEvent t (InputDisabledT m)
 
 instance MonadReflexCreateTrigger t m => MonadReflexCreateTrigger t (InputDisabledT m) where
-  newEventWithTrigger = lift . newEventWithTrigger
+  newLazyEventWithTrigger = lift . newLazyEventWithTrigger
+  newEventWithTrigger = lift newEventWithTrigger
   newFanEventWithTrigger f = lift $ newFanEventWithTrigger f
 
 instance Adjustable t m => Adjustable t (InputDisabledT m) where

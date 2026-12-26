@@ -78,19 +78,23 @@ instance Adjustable t m => Adjustable t (WithJSContextSingleton x m) where
   traverseDMapWithKeyWithAdjustWithMove f dm0 dm' = WithJSContextSingleton $ traverseDMapWithKeyWithAdjustWithMove (\k v -> unWithJSContextSingleton $ f k v) (coerce dm0) (coerceEvent dm')
 
 instance MonadReflexCreateTrigger t m => MonadReflexCreateTrigger t (WithJSContextSingleton x m) where
+  {-# INLINABLE newLazyEventWithTrigger #-}
+  newLazyEventWithTrigger = lift . newLazyEventWithTrigger
   {-# INLINABLE newEventWithTrigger #-}
-  newEventWithTrigger = lift . newEventWithTrigger
+  newEventWithTrigger = lift newEventWithTrigger
   {-# INLINABLE newFanEventWithTrigger #-}
   newFanEventWithTrigger f = lift $ newFanEventWithTrigger f
 
 instance MonadSubscribeEvent t m => MonadSubscribeEvent t (WithJSContextSingleton x m) where
   {-# INLINABLE subscribeEvent #-}
   subscribeEvent = lift . subscribeEvent
+  {-# INLINABLE subscribeEventUntilEnd #-}
+  subscribeEventUntilEnd onEnd = lift . subscribeEventUntilEnd onEnd
 
 instance MonadReflexHost t m => MonadReflexHost t (WithJSContextSingleton x m) where
   type ReadPhase (WithJSContextSingleton x m) = ReadPhase m
   {-# INLINABLE hostFrameAndRead #-}
-  hostFrameAndRead frame triggers readPhase = lift $ hostFrameAndRead frame triggers readPhase
+  hostFrameAndRead = lift . hostFrameAndRead
 
 instance MonadSample t m => MonadSample t (WithJSContextSingleton x m) where
   {-# INLINABLE sample #-}

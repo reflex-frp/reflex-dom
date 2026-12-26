@@ -2,9 +2,11 @@
 {-# LANGUAGE ConstraintKinds #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE FlexibleInstances #-}
+{-# LANGUAGE GeneralizedNewtypeDeriving #-}
 {-# LANGUAGE MultiParamTypeClasses #-}
 {-# LANGUAGE Rank2Types #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE StandaloneDeriving #-}
 {-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE UndecidableInstances #-}
 {-# LANGUAGE LambdaCase #-}
@@ -12,9 +14,9 @@
 {-# LANGUAGE TemplateHaskell #-}
 #endif
 {-# LANGUAGE TypeOperators #-}
--- MonadWidget keeps getPostBuild in user code compiling, although reflex
--- deprecates PostBuild.
-{-# OPTIONS_GHC -Wno-deprecations #-}
+-- MonadWidget and the PostBuildT instances below keep user code compiling,
+-- although reflex deprecates PostBuild and PostBuildT.
+{-# OPTIONS_GHC -Wno-deprecations -Wno-orphans #-}
 module Reflex.Dom.Old
        ( MonadWidget
        , El
@@ -59,6 +61,7 @@ import Control.Monad.Fix
 import Control.Monad.IO.Class
 import Control.Monad.Reader
 import Control.Monad.Ref
+import Control.Monad.Trans.Control (liftThrough)
 import Data.Default
 import Data.Dependent.Map as DMap
 import Data.Functor.Misc
@@ -80,6 +83,8 @@ import Reflex.Dom.Builder.Immediate
 import Reflex.Dom.Widget.Basic
 import Reflex.Host.Class
 import Reflex.PerformEvent.Class
+import Reflex.Dom.Prerender (Prerender (..))
+import Reflex.PostBuild.Base (PostBuildT (..), runPostBuildT)
 import Reflex.PostBuild.Class
 import Reflex.TriggerEvent.Class
 
@@ -132,6 +137,23 @@ class MonadWidgetConstraints t m => MonadWidget t m
 instance MonadWidgetConstraints t m => MonadWidget t m
 
 type WidgetHost m = Performable m
+
+instance (DomBuilder t m, PerformEvent t m, MonadFix m, MonadHold t m) => DomBuilder t (PostBuildT t m) where
+  type DomBuilderSpace (PostBuildT t m) = DomBuilderSpace m
+  wrapRawElement e = lift . wrapRawElement e
+
+instance (MountableDomBuilder t m, PerformEvent t m, MonadFix m, MonadHold t m) => MountableDomBuilder t (PostBuildT t m) where
+  type DomFragment (PostBuildT t m) = DomFragment m
+  buildDomFragment = liftThrough buildDomFragment
+  mountDomFragment f0 f' = lift $ mountDomFragment f0 f'
+
+deriving instance DomRenderHook t m => DomRenderHook t (PostBuildT t m)
+
+instance HasDocument m => HasDocument (PostBuildT t m)
+
+instance (Prerender t m, ReflexHost t) => Prerender t (PostBuildT t m) where
+  type Client (PostBuildT t m) = PostBuildT t (Client m)
+  prerender server client = PostBuildT $ prerender (runPostBuildT server) (runPostBuildT client)
 
 type El = Element EventResult GhcjsDomSpace
 

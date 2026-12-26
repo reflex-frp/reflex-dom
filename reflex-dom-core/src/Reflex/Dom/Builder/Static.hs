@@ -84,8 +84,10 @@ runStaticDomBuilderT (StaticDomBuilderT a) e = do
   return (result, mconcat $ reverse a')
 
 instance MonadReflexCreateTrigger t m => MonadReflexCreateTrigger t (StaticDomBuilderT t m) where
+  {-# INLINABLE newLazyEventWithTrigger #-}
+  newLazyEventWithTrigger = lift . newLazyEventWithTrigger
   {-# INLINABLE newEventWithTrigger #-}
-  newEventWithTrigger = lift . newEventWithTrigger
+  newEventWithTrigger = lift newEventWithTrigger
   {-# INLINABLE newFanEventWithTrigger #-}
   newFanEventWithTrigger f = lift $ newFanEventWithTrigger f
 
@@ -113,12 +115,13 @@ instance MonadHold t m => MonadHold t (StaticDomBuilderT t m) where
   headE = lift . headE
 
 instance (Monad m, Reflex t) => TriggerEvent t (StaticDomBuilderT t m) where
-  {-# INLINABLE newTriggerEvent #-}
-  newTriggerEvent = return (never, const $ return ())
-  {-# INLINABLE newTriggerEventWithOnComplete #-}
-  newTriggerEventWithOnComplete = return (never, \_ _ -> return ())
-  {-# INLINABLE newEventWithLazyTriggerWithOnComplete #-}
-  newEventWithLazyTriggerWithOnComplete _ = return never
+  {-# INLINABLE newTriggerableEvent #-}
+  newTriggerableEvent = return unfireableEvent
+  {-# INLINABLE newLazyTriggerableEvent #-}
+  newLazyTriggerableEvent _ = return unfireableEvent
+
+unfireableEvent :: Reflex t => TriggerableEvent t a
+unfireableEvent = TriggerableEvent never (\_ _ -> return ()) (return ())
 
 instance MonadRef m => MonadRef (StaticDomBuilderT t m) where
   type Ref (StaticDomBuilderT t m) = Ref m
@@ -272,7 +275,7 @@ instance SupportsStaticDomBuilder t m => DomBuilder t (StaticDomBuilderT t m) wh
     let voidElements = Set.fromList ["area", "base", "br", "col", "command", "embed", "hr", "img", "input", "keygen", "link", "meta", "param", "source", "track", "wbr"]
     let noEscapeElements = Set.fromList ["style", "script"]
     let toAttr (AttributeName _mns k) v = byteString (encodeUtf8 k) <> byteString "=\"" <> fromHtmlEscapedText v <> byteString "\""
-    (es, _) <- newFanEventWithTrigger $ \_ _ -> return (return ())
+    (es, _, _) <- newFanEventWithTrigger $ \_ _ -> return (return ())
     StaticDomBuilderT $ do
       let shouldEscape = elementTag `Set.notMember` noEscapeElements
       nextRunWithReplaceKey <- asks _staticDomBuilderEnv_nextRunWithReplaceKey

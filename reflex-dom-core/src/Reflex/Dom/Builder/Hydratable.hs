@@ -68,7 +68,8 @@ makeHydratable cfg = cfg
 deriving instance TriggerEvent t m => TriggerEvent t (HydratableT m)
 
 instance MonadReflexCreateTrigger t m => MonadReflexCreateTrigger t (HydratableT m) where
-  newEventWithTrigger = lift . newEventWithTrigger
+  newLazyEventWithTrigger = lift . newLazyEventWithTrigger
+  newEventWithTrigger = lift newEventWithTrigger
   newFanEventWithTrigger f = lift $ newFanEventWithTrigger f
 
 instance Adjustable t m => Adjustable t (HydratableT m) where

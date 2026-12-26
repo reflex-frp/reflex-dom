@@ -3,7 +3,8 @@
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE UndecidableInstances #-}
 
-{-# OPTIONS_GHC -fno-warn-orphans #-}
+-- reflex deprecates PostBuildT, but user code can still use it.
+{-# OPTIONS_GHC -fno-warn-orphans -Wno-deprecations #-}
 module Foreign.JavaScript.Orphans where
 
 #ifndef ghcjs_HOST_OS
