@@ -15,7 +15,7 @@
 #endif
 {-# LANGUAGE TypeOperators #-}
 -- MonadWidget and the PostBuildT instances below keep user code compiling,
--- although reflex deprecates PostBuild and PostBuildT.
+-- although reflex deprecates NotReady, PostBuild and PostBuildT.
 {-# OPTIONS_GHC -Wno-deprecations -Wno-orphans #-}
 module Reflex.Dom.Old
        ( MonadWidget
@@ -82,6 +82,7 @@ import Reflex.Dom.Builder.Class
 import Reflex.Dom.Builder.Immediate
 import Reflex.Dom.Widget.Basic
 import Reflex.Host.Class
+import Reflex.NotReady.Class
 import Reflex.PerformEvent.Class
 import Reflex.Dom.Prerender (Prerender (..))
 import Reflex.PostBuild.Base (PostBuildT (..), runPostBuildT)
@@ -118,6 +119,7 @@ type MonadWidgetConstraints t m =
   , MonadSample t (Performable m)
   , MonadReflexCreateTrigger t m
   , PostBuild t m
+  , NotReady t m
   , PerformEvent t m
   , MonadIO m
   , MonadIO (Performable m)

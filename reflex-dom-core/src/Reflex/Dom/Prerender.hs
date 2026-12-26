@@ -14,8 +14,8 @@
 {-# LANGUAGE TypeOperators #-}
 {-# LANGUAGE UndecidableInstances #-}
 {-# LANGUAGE UndecidableSuperClasses #-}
--- PrerenderClientConstraint and the PostBuild instances below keep getPostBuild
--- in prerender clients compiling, although reflex deprecates PostBuild.
+-- PrerenderClientConstraint and the NotReady and PostBuild instances below keep
+-- user code compiling, although reflex deprecates both classes.
 {-# OPTIONS_GHC -Wno-deprecations -Wno-orphans #-}
 
 -- | Render the first widget on the server, and the second on the client.
@@ -56,6 +56,7 @@ type PrerenderClientConstraint t m =
   , DomBuilderSpace m ~ GhcjsDomSpace
   , DomRenderHook t m
   , HasDocument m
+  , NotReady t m
   , PostBuild t m
   , TriggerEvent t m
   , PrerenderBaseConstraints t m
@@ -95,6 +96,17 @@ instance (Reflex t, MonadHold t m) => PostBuild t (HydrationDomBuilderT s t m)
 instance (Reflex t, MonadHold t m) => PostBuild t (StaticDomBuilderT t m)
 instance (Reflex t, MonadHold t m) => PostBuild t (HydratableT m)
 instance (Reflex t, MonadHold t m) => PostBuild t (InputDisabledT m)
+
+instance Monad m => NotReady t (HydrationDomBuilderT s t m) where
+  notReadyUntil _ = pure ()
+  notReady = pure ()
+
+instance Monad m => NotReady t (StaticDomBuilderT t m) where
+  notReadyUntil _ = pure ()
+  notReady = pure ()
+
+instance NotReady t m => NotReady t (HydratableT m)
+instance NotReady t m => NotReady t (InputDisabledT m)
 
 instance (ReflexHost t, Adjustable t m, PrerenderBaseConstraints t m) => Prerender t (HydrationDomBuilderT GhcjsDomSpace t m) where
   type Client (HydrationDomBuilderT GhcjsDomSpace t m) = HydrationDomBuilderT GhcjsDomSpace t m
@@ -193,6 +205,9 @@ instance Monad m => MonadJSM (UnrunnableT t m) where
   liftJSM' _ = unrunnable
 #endif
 instance (Reflex t, MonadHold t m) => PostBuild t (UnrunnableT t m)
+instance Monad m => NotReady t (UnrunnableT t m) where
+  notReadyUntil _ = unrunnable
+  notReady = unrunnable
 instance Monad m => PrimMonad (UnrunnableT t m) where
   type PrimState (UnrunnableT t m) = PrimState IO
   primitive _ = unrunnable
