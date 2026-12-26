@@ -1,5 +1,24 @@
 # Revision history for reflex-dom-core
 
+## 0.10.0.0
+
+This release supports reflex 0.11. Code that uses `MonadWidget` should mostly keep compiling. Code with its own host or `DomBuilder` instances needs changes, see reflex's ChangeLog as well.
+
+### Breaking changes
+
+* Require reflex 0.11.
+* `NotReady` is no longer a superclass of `DomBuilder`, and `Reflex.Dom.Builder.Class` no longer re-exports it. `MonadWidget` and `PrerenderClientConstraint` still include it, and reflex-dom's monads still have instances, which do nothing. reflex deprecates the class, so drop the constraint where you can.
+* Functions like `dyn`, `dynText`, `elDynAttr`, `textInput`, `virtualList` and `webSocket` need `MonadHold t m` instead of `PostBuild t m`. `MonadWidget` and `PrerenderClientConstraint` still include `PostBuild`, and reflex-dom's monads still have instances. `getPostBuild` is now the same as `now`.
+* `DomCoreWidget`, `StaticWidget` and the `Client` of `HydrationDomBuilderT` no longer have a `PostBuildT` layer. The instances for `PostBuildT` moved to `Reflex.Dom.Old`.
+* `EventChannel` is now a `Chan [TriggerQueueEntry DomTimeline]`. A host that reads it has to fire the `TriggerQueueOccurrence`s and run the `TriggerQueueEnd` actions after that frame, like `processAsyncEvents` does.
+* The functions passed to `attachImmediateWidget`, `attachHydrationWidget` and `attachWidget''` no longer return a post-build trigger.
+* `runHydrationDomBuilderT` and `runHydrationRunnerT` take a function that queues `TriggerQueueEntry`s (`EnqueueTriggerInvocations`) instead of a `Chan`. With a `Chan`, pass `writeChan chan`. `askEvents` is now `askEnqueueTriggerInvocations`.
+* Remove `_hydrationDomBuilderEnv_unreadyChildren`, `_hydrationDomBuilderEnv_commitAction`, `ChildReadyState` and `EventFilterTriggerRef`, and the re-export of `EventTriggerRef`.
+
+### Fixes
+
+* DOM events that were queued while their reflex event was torn down and set up again are no longer lost.
+
 ## 0.9.0.0
 
 * Fix hydration of keyed collections (`traverseDMapWithKeyWithAdjust`, `traverseIntMapWithKeyWithAdjust`, `traverseDMapWithKeyWithAdjustWithMove`, and so `listWithKey`, `listHoldWithKey`, `simpleList`, etc.) that are patched before switchover, for example at `postBuild`. Their server-rendered children were deleted after hydration whenever the DOM update for such a patch ran after the hydration pass, which always happens with the wasm and JavaScript backends.

@@ -1,5 +1,9 @@
 # Revision history for reflex-dom
 
+## 0.8.0.0
+
+* Require reflex 0.11 and reflex-dom-core 0.10. reflex-dom re-exports reflex-dom-core, so this inherits its breaking changes: see reflex-dom-core's ChangeLog.md.
+
 ## 0.7.0.0
 
 * Require jsaddle-warp >= 0.9.9.7 with the `use-warp` flag. Before that version, a WebSocket send could block the batch loop ([ghcjs/jsaddle#172](https://github.com/ghcjs/jsaddle/pull/172)).
