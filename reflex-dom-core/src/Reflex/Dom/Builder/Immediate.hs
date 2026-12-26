@@ -184,7 +184,6 @@ import qualified Data.FastMutableIntMap as FastMutableIntMap
 import qualified Data.IntMap.Strict as IntMap
 import qualified Data.Map as Map
 import qualified Data.Text as T
-import qualified GHCJS.DOM as DOM
 import qualified GHCJS.DOM.DataTransfer as DataTransfer
 import qualified GHCJS.DOM.EventTargetClosures as DOMEvents
 import qualified GHCJS.DOM.DocumentOrShadowRoot as Document
@@ -370,7 +369,7 @@ runDomRenderHookT (DomRenderHookT a) events = do
           traverseRequesterData (fmap Identity) rm
     return result
   where
-    runInAnimationFrame f x = void . DOM.inAnimationFrame' $ \_ -> do
+    runInAnimationFrame f x = inAnimationFrameWithoutRoundTrip $ \_ -> do
         v <- synchronously x
         void . liftIO $ f v
 

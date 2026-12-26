@@ -8,8 +8,11 @@ module Foreign.JavaScript.Internal.Utils
   ( synchronously
   , freeRequestAnimationFrameCallback
   , js_dataView
+  , inAnimationFrameWithoutRoundTrip
   ) where
 
+import Control.Monad (void)
+import GHCJS.DOM (inAnimationFrame')
 import GHCJS.Concurrent
 import GHCJS.DOM.Types (JSM, JSVal, FrameRequestCallback (..))
 #if __GLASGOW_HASKELL__ < 900
@@ -28,3 +31,7 @@ foreign import javascript safe "new DataView($3,$1,$2)"
 foreign import javascript safe "((start, length, buf) => new DataView(buf, start, length))"
   js_dataView :: Int -> Int -> JSVal -> IO JSVal
 #endif
+
+-- | Run the handler in the next animation frame.
+inAnimationFrameWithoutRoundTrip :: (Double -> JSM ()) -> JSM ()
+inAnimationFrameWithoutRoundTrip = void . inAnimationFrame'
