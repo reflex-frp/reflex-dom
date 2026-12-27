@@ -14,6 +14,9 @@
 {-# LANGUAGE TypeOperators #-}
 {-# LANGUAGE UndecidableInstances #-}
 {-# LANGUAGE UndecidableSuperClasses #-}
+-- PrerenderClientConstraint and the NotReady and PostBuild instances below keep
+-- user code compiling, although reflex deprecates both classes.
+{-# OPTIONS_GHC -Wno-deprecations -Wno-orphans #-}
 
 -- | Render the first widget on the server, and the second on the client.
 module Reflex.Dom.Prerender
@@ -34,7 +37,7 @@ import Data.Semigroup.Commutative
 import Data.Text (Text)
 import Data.Void
 import GHCJS.DOM.Types (MonadJSM)
-import Reflex hiding (askEvents)
+import Reflex hiding (askEnqueueTriggerInvocations)
 import Reflex.Dom.Builder.Class
 import Reflex.Dom.Builder.Hydratable
 import Reflex.Dom.Builder.Immediate
@@ -53,6 +56,8 @@ type PrerenderClientConstraint t m =
   , DomBuilderSpace m ~ GhcjsDomSpace
   , DomRenderHook t m
   , HasDocument m
+  , NotReady t m
+  , PostBuild t m
   , TriggerEvent t m
   , PrerenderBaseConstraints t m
   )
@@ -67,7 +72,6 @@ type PrerenderBaseConstraints t m =
   , MonadReflexCreateTrigger t m
   , MonadSample t (Performable m)
   , PerformEvent t m
-  , PostBuild t m
   , PrimMonad m
   , Ref (Performable m) ~ IORef
   , Ref m ~ IORef
@@ -88,23 +92,36 @@ class (PrerenderClientConstraint t (Client m), Client (Client m) ~ Client m, Pre
   -- switchover time.
   prerender :: m a -> Client m a -> m (Dynamic t a)
 
+instance (Reflex t, MonadHold t m) => PostBuild t (HydrationDomBuilderT s t m)
+instance (Reflex t, MonadHold t m) => PostBuild t (StaticDomBuilderT t m)
+instance (Reflex t, MonadHold t m) => PostBuild t (HydratableT m)
+instance (Reflex t, MonadHold t m) => PostBuild t (InputDisabledT m)
+
+instance Monad m => NotReady t (HydrationDomBuilderT s t m) where
+  notReadyUntil _ = pure ()
+  notReady = pure ()
+
+instance Monad m => NotReady t (StaticDomBuilderT t m) where
+  notReadyUntil _ = pure ()
+  notReady = pure ()
+
+instance NotReady t m => NotReady t (HydratableT m)
+instance NotReady t m => NotReady t (InputDisabledT m)
+
 instance (ReflexHost t, Adjustable t m, PrerenderBaseConstraints t m) => Prerender t (HydrationDomBuilderT GhcjsDomSpace t m) where
   type Client (HydrationDomBuilderT GhcjsDomSpace t m) = HydrationDomBuilderT GhcjsDomSpace t m
   prerender _ client = pure <$> client
 
 instance (Adjustable t m, PrerenderBaseConstraints t m, ReflexHost t) => Prerender t (HydrationDomBuilderT HydrationDomSpace t m) where
-  -- | PostBuildT is needed here because we delay running the client builder
-  -- until after switchover, at which point the postBuild of @m@ has already fired
-  type Client (HydrationDomBuilderT HydrationDomSpace t m) = PostBuildT t (HydrationDomBuilderT GhcjsDomSpace t m)
+  type Client (HydrationDomBuilderT HydrationDomSpace t m) = HydrationDomBuilderT GhcjsDomSpace t m
   -- | Runs the server widget up until switchover, then replaces it with the
   -- client widget.
   prerender server client = do
     env <- HydrationDomBuilderT ask
-    events <- askEvents
+    enqueue <- askEnqueueTriggerInvocations
     doc <- askDocument
     serverDf <- Document.createDocumentFragment doc -- server dom should not be mounted in the window's doc in hydration
     df <- Document.createDocumentFragment doc
-    unreadyChildren <- HydrationDomBuilderT $ asks _hydrationDomBuilderEnv_unreadyChildren
     immediateMode <- liftIO $ newIORef HydrationMode_Immediate
     delayed <- liftIO $ newIORef $ pure ()
     let clientEnv = env
@@ -114,20 +131,18 @@ instance (Adjustable t m, PrerenderBaseConstraints t m, ReflexHost t) => Prerend
         serverEnv = HydrationDomBuilderEnv
           { _hydrationDomBuilderEnv_document = doc
           , _hydrationDomBuilderEnv_parent = Left $ DOM.toNode serverDf
-          , _hydrationDomBuilderEnv_unreadyChildren = unreadyChildren
-          , _hydrationDomBuilderEnv_commitAction = pure ()
           , _hydrationDomBuilderEnv_delayed = delayed
           , _hydrationDomBuilderEnv_hydrationMode = immediateMode
           , _hydrationDomBuilderEnv_switchover = never
           }
-    a0 <- lift $ runHydrationDomBuilderT server serverEnv events
+    a0 <- lift $ runHydrationDomBuilderT server serverEnv enqueue
     (a', trigger) <- newTriggerEvent
     getHydrationMode >>= \case
       HydrationMode_Immediate -> do
-        liftIO . trigger <=< lift $ runHydrationDomBuilderT (runPostBuildT client $ void a') clientEnv events
+        liftIO . trigger <=< lift $ runHydrationDomBuilderT client clientEnv enqueue
         append $ DOM.toNode df
       HydrationMode_Hydrating -> addHydrationStep $ do
-        liftIO . trigger <=< lift $ runHydrationDomBuilderT (runPostBuildT client $ void a') clientEnv events
+        liftIO . trigger <=< lift $ runHydrationDomBuilderT client clientEnv enqueue
         insertBefore df =<< deleteToPrerenderEnd doc
     holdDyn a0 a'
 
@@ -147,9 +162,6 @@ instance (Reflex t, Monad m) => DomBuilder t (UnrunnableT t m) where
   selectElement _ _ = unrunnable
   placeRawElement _ = unrunnable
   wrapRawElement _ _ = unrunnable
-instance (Reflex t, Monad m) => NotReady t (UnrunnableT t m) where
-  notReadyUntil _ = unrunnable
-  notReady = unrunnable
 instance (Reflex t, Monad m) => Adjustable t (UnrunnableT t m) where
   runWithReplace _ _ = unrunnable
   traverseIntMapWithKeyWithAdjust _ _ _ = unrunnable
@@ -169,11 +181,11 @@ instance Monad m => MonadAtomicRef (UnrunnableT t m) where
 instance Monad m => HasDocument (UnrunnableT t m) where
   askDocument = unrunnable
 instance Monad m => TriggerEvent t (UnrunnableT t m) where
-  newTriggerEvent = unrunnable
-  newTriggerEventWithOnComplete = unrunnable
-  newEventWithLazyTriggerWithOnComplete _ = unrunnable
+  newTriggerableEvent = unrunnable
+  newLazyTriggerableEvent _ = unrunnable
 instance Monad m => MonadReflexCreateTrigger t (UnrunnableT t m) where
-  newEventWithTrigger _ = unrunnable
+  newLazyEventWithTrigger _ = unrunnable
+  newEventWithTrigger = unrunnable
   newFanEventWithTrigger _ = unrunnable
 instance Monad m => MonadFix (UnrunnableT t m) where
   mfix _ = unrunnable
@@ -192,8 +204,10 @@ instance Monad m => MonadIO (UnrunnableT t m) where
 instance Monad m => MonadJSM (UnrunnableT t m) where
   liftJSM' _ = unrunnable
 #endif
-instance (Reflex t, Monad m) => PostBuild t (UnrunnableT t m) where
-  getPostBuild = unrunnable
+instance (Reflex t, MonadHold t m) => PostBuild t (UnrunnableT t m)
+instance Monad m => NotReady t (UnrunnableT t m) where
+  notReadyUntil _ = unrunnable
+  notReady = unrunnable
 instance Monad m => PrimMonad (UnrunnableT t m) where
   type PrimState (UnrunnableT t m) = PrimState IO
   primitive _ = unrunnable
@@ -219,7 +233,7 @@ instance (Prerender t m, Monad m) => Prerender t (ReaderT r m) where
     r <- ask
     lift $ prerender (runReaderT server r) (runReaderT client r)
 
-instance (Prerender t m, Monad m, MonadFix m, Reflex t, Monoid w) => Prerender t (DynamicWriterT t w m) where
+instance (Prerender t m, Monad m, Reflex t, Monoid w) => Prerender t (DynamicWriterT t w m) where
   type Client (DynamicWriterT t w m) = DynamicWriterT t w (Client m)
   prerender server client = do
     x <- lift $ prerender (runDynamicWriterT server) (runDynamicWriterT client)
@@ -249,7 +263,7 @@ instance (Prerender t m, MonadFix m, Reflex t) => Prerender t (RequesterT t requ
     responses <- fmap (fmapCheap unMultiEntry) $ requesting' $ fmapCheap multiEntry $ switchPromptlyDyn requestsDyn
     return result
 
-instance (Prerender t m, Monad m, Reflex t, MonadFix m, Group q, Commutative q, Query q, Eq q) => Prerender t (QueryT t q m) where
+instance (Prerender t m, Monad m, Reflex t, MonadFix m, Group q, Commutative q, Query q, Eq q, MonadHold t m) => Prerender t (QueryT t q m) where
   type Client (QueryT t q m) = QueryT t q (Client m)
   prerender server client = mdo
     result <- queryDyn query
@@ -265,12 +279,6 @@ instance Prerender t m => Prerender t (InputDisabledT m) where
 instance Prerender t m => Prerender t (HydratableT m) where
   type Client (HydratableT m) = HydratableT (Client m)
   prerender (HydratableT server) (HydratableT client) = HydratableT $ prerender server client
-
-instance (Prerender t m, Monad m, ReflexHost t) => Prerender t (PostBuildT t m) where
-  type Client (PostBuildT t m) = PostBuildT t (Client m)
-  prerender server client = PostBuildT $ do
-    pb <- ask
-    lift $ prerender (runPostBuildT server pb) (runPostBuildT client pb)
 
 startMarker, endMarker :: Text
 startMarker = "prerender/start"

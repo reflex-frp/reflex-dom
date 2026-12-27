@@ -65,13 +65,11 @@ makeHydratable cfg = cfg
   , _elementConfig_modifyAttributes = fmap (Map.delete hydratableAttribute) <$> _elementConfig_modifyAttributes cfg
   }
 
-instance PostBuild t m => PostBuild t (HydratableT m) where
-  getPostBuild = lift getPostBuild
-
 deriving instance TriggerEvent t m => TriggerEvent t (HydratableT m)
 
 instance MonadReflexCreateTrigger t m => MonadReflexCreateTrigger t (HydratableT m) where
-  newEventWithTrigger = lift . newEventWithTrigger
+  newLazyEventWithTrigger = lift . newLazyEventWithTrigger
+  newEventWithTrigger = lift newEventWithTrigger
   newFanEventWithTrigger f = lift $ newFanEventWithTrigger f
 
 instance Adjustable t m => Adjustable t (HydratableT m) where
@@ -79,10 +77,6 @@ instance Adjustable t m => Adjustable t (HydratableT m) where
   traverseDMapWithKeyWithAdjust f dm0 dm' = HydratableT $ traverseDMapWithKeyWithAdjust (\k v -> runHydratableT $ f k v) (coerce dm0) (coerceEvent dm')
   traverseDMapWithKeyWithAdjustWithMove f dm0 dm' = HydratableT $ traverseDMapWithKeyWithAdjustWithMove (\k v -> runHydratableT $ f k v) (coerce dm0) (coerceEvent dm')
   traverseIntMapWithKeyWithAdjust f m0 m' = HydratableT $ traverseIntMapWithKeyWithAdjust (\k v -> runHydratableT $ f k v) (coerce m0) (coerceEvent m')
-
-instance NotReady t m => NotReady t (HydratableT m) where
-  notReadyUntil = lift . notReadyUntil
-  notReady = lift notReady
 
 instance DomBuilder t m => DomBuilder t (HydratableT m) where
   type DomBuilderSpace (HydratableT m) = DomBuilderSpace m

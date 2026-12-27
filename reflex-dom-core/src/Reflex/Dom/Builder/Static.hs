@@ -54,8 +54,6 @@ import Reflex.Dynamic
 import Reflex.Host.Class
 import Reflex.PerformEvent.Base
 import Reflex.PerformEvent.Class
-import Reflex.PostBuild.Base
-import Reflex.PostBuild.Class
 import Reflex.TriggerEvent.Class
 
 data StaticDomBuilderEnv t = StaticDomBuilderEnv
@@ -85,13 +83,11 @@ runStaticDomBuilderT (StaticDomBuilderT a) e = do
   (result, a') <- runStateT (runReaderT a e) []
   return (result, mconcat $ reverse a')
 
-instance PostBuild t m => PostBuild t (StaticDomBuilderT t m) where
-  {-# INLINABLE getPostBuild #-}
-  getPostBuild = lift getPostBuild
-
 instance MonadReflexCreateTrigger t m => MonadReflexCreateTrigger t (StaticDomBuilderT t m) where
+  {-# INLINABLE newLazyEventWithTrigger #-}
+  newLazyEventWithTrigger = lift . newLazyEventWithTrigger
   {-# INLINABLE newEventWithTrigger #-}
-  newEventWithTrigger = lift . newEventWithTrigger
+  newEventWithTrigger = lift newEventWithTrigger
   {-# INLINABLE newFanEventWithTrigger #-}
   newFanEventWithTrigger f = lift $ newFanEventWithTrigger f
 
@@ -118,13 +114,14 @@ instance MonadHold t m => MonadHold t (StaticDomBuilderT t m) where
   {-# INLINABLE headE #-}
   headE = lift . headE
 
-instance (Monad m, Ref m ~ Ref IO, Reflex t) => TriggerEvent t (StaticDomBuilderT t m) where
-  {-# INLINABLE newTriggerEvent #-}
-  newTriggerEvent = return (never, const $ return ())
-  {-# INLINABLE newTriggerEventWithOnComplete #-}
-  newTriggerEventWithOnComplete = return (never, \_ _ -> return ())
-  {-# INLINABLE newEventWithLazyTriggerWithOnComplete #-}
-  newEventWithLazyTriggerWithOnComplete _ = return never
+instance (Monad m, Reflex t) => TriggerEvent t (StaticDomBuilderT t m) where
+  {-# INLINABLE newTriggerableEvent #-}
+  newTriggerableEvent = return unfireableEvent
+  {-# INLINABLE newLazyTriggerableEvent #-}
+  newLazyTriggerableEvent _ = return unfireableEvent
+
+unfireableEvent :: Reflex t => TriggerableEvent t a
+unfireableEvent = TriggerableEvent never (\_ _ -> return ()) (return ())
 
 instance MonadRef m => MonadRef (StaticDomBuilderT t m) where
   type Ref (StaticDomBuilderT t m) = Ref m
@@ -251,10 +248,6 @@ hoistDMapWithKeyWithAdjust base mapPatch f dm0 dm' = do
       sample o
   return (result0, result')
 
-instance SupportsStaticDomBuilder t m => NotReady t (StaticDomBuilderT t m) where
-  notReadyUntil _ = pure ()
-  notReady = pure ()
-
 -- TODO: the uses of illegal lenses in this instance causes it to be somewhat less efficient than it can be. replacing them with explicit cases to get the underlying Maybe Event and working with those is ideal.
 instance SupportsStaticDomBuilder t m => DomBuilder t (StaticDomBuilderT t m) where
   type DomBuilderSpace (StaticDomBuilderT t m) = StaticDomSpace
@@ -282,7 +275,7 @@ instance SupportsStaticDomBuilder t m => DomBuilder t (StaticDomBuilderT t m) wh
     let voidElements = Set.fromList ["area", "base", "br", "col", "command", "embed", "hr", "img", "input", "keygen", "link", "meta", "param", "source", "track", "wbr"]
     let noEscapeElements = Set.fromList ["style", "script"]
     let toAttr (AttributeName _mns k) v = byteString (encodeUtf8 k) <> byteString "=\"" <> fromHtmlEscapedText v <> byteString "\""
-    es <- newFanEventWithTrigger $ \_ _ -> return (return ())
+    (es, _, _) <- newFanEventWithTrigger $ \_ _ -> return (return ())
     StaticDomBuilderT $ do
       let shouldEscape = elementTag `Set.notMember` noEscapeElements
       nextRunWithReplaceKey <- asks _staticDomBuilderEnv_nextRunWithReplaceKey
@@ -381,17 +374,14 @@ instance SupportsStaticDomBuilder t m => DomBuilder t (StaticDomBuilderT t m) wh
   wrapRawElement () _ = return $ Element (EventSelector $ const never) ()
 
 --TODO: Make this more abstract --TODO: Put the WithWebView underneath PerformEventT - I think this would perform better
-type StaticWidget x = PostBuildT DomTimeline (StaticDomBuilderT DomTimeline (PerformEventT DomTimeline DomHost))
+type StaticWidget x = StaticDomBuilderT DomTimeline (PerformEventT DomTimeline DomHost)
 
 {-# INLINE renderStatic #-}
 renderStatic :: StaticWidget x a -> IO (a, ByteString)
 renderStatic w = do
   runDomHost $ do
-    (postBuild, postBuildTriggerRef) <- newEventWithTriggerRef
     nextRunWithReplaceKey <- newRef 0
     let env0 = StaticDomBuilderEnv True Nothing nextRunWithReplaceKey
-    ((res, bs), FireCommand fire) <- hostPerformEventT $ runStaticDomBuilderT (runPostBuildT w postBuild) env0
-    mPostBuildTrigger <- readRef postBuildTriggerRef
-    forM_ mPostBuildTrigger $ \postBuildTrigger -> fire [postBuildTrigger :=> Identity ()] $ return ()
-    bs' <- sample bs
+    ((res, bs), _) <- hostPerformEventT $ runStaticDomBuilderT w env0
+    bs' <- runHostFrame $ sample bs
     return (res, LBS.toStrict $ toLazyByteString bs')

@@ -27,7 +27,6 @@
 module Reflex.Dom.Builder.Class
        ( module Reflex.Dom.Builder.Class
        , module Reflex.Dom.Builder.Class.Events
-       , module Reflex.NotReady.Class
        ) where
 
 import Reflex.Adjustable.Class
@@ -39,9 +38,6 @@ import Reflex.Dom.Builder.Class.TH
 import Reflex.BehaviorWriter.Base
 import Reflex.DynamicWriter.Base
 import Reflex.EventWriter.Base
-import Reflex.NotReady.Class
-import Reflex.PerformEvent.Class
-import Reflex.PostBuild.Base
 import Reflex.Query.Base
 import Reflex.Query.Class
 import Reflex.Requester.Base
@@ -80,7 +76,7 @@ class Default (EventSpec d EventResult) => DomSpace d where
 
 -- | @'DomBuilder' t m@ indicates that @m@ is a 'Monad' capable of building
 -- dynamic DOM in the 'Reflex' timeline @t@
-class (Monad m, Reflex t, DomSpace (DomBuilderSpace m), NotReady t m, Adjustable t m) => DomBuilder t m | m -> t where
+class (Monad m, Reflex t, DomSpace (DomBuilderSpace m), Adjustable t m) => DomBuilder t m | m -> t where
   type DomBuilderSpace m :: Type
   textNode :: TextNodeConfig t -> m (TextNode (DomBuilderSpace m) t)
   default textNode :: ( MonadTrans f
@@ -553,16 +549,7 @@ instance HasNamespace (ElementConfig er t m) where
   {-# INLINABLE namespace #-}
   namespace = elementConfig_namespace
 
-instance (DomBuilder t m, PerformEvent t m, MonadFix m, MonadHold t m) => DomBuilder t (PostBuildT t m) where
-  type DomBuilderSpace (PostBuildT t m) = DomBuilderSpace m
-  wrapRawElement e = lift . wrapRawElement e
-
-instance (MountableDomBuilder t m, PerformEvent t m, MonadFix m, MonadHold t m) => MountableDomBuilder t (PostBuildT t m) where
-  type DomFragment (PostBuildT t m) = DomFragment m
-  buildDomFragment = liftThrough buildDomFragment
-  mountDomFragment f0 f' = lift $ mountDomFragment f0 f'
-
-instance (DomBuilder t m, MonadFix m, Monoid w, MonadHold t m) => DomBuilder t (DynamicWriterT t w m) where
+instance (DomBuilder t m, Monoid w, MonadHold t m) => DomBuilder t (DynamicWriterT t w m) where
   type DomBuilderSpace (DynamicWriterT t w m) = DomBuilderSpace m
   textNode = liftTextNode
   commentNode = liftCommentNode
@@ -723,7 +710,6 @@ deriving instance DomRenderHook t m => DomRenderHook t (BehaviorWriterT t w m)
 deriving instance DomRenderHook t m => DomRenderHook t (EventWriterT t w m)
 deriving instance DomRenderHook t m => DomRenderHook t (DynamicWriterT t w m)
 deriving instance DomRenderHook t m => DomRenderHook t (RequesterT t req rsp m)
-deriving instance DomRenderHook t m => DomRenderHook t (PostBuildT t m)
 deriving instance DomRenderHook t m => DomRenderHook t (QueryT t q m)
 
 {-# DEPRECATED liftElementConfig "Use 'id' instead; this function is no longer necessary" #-}
@@ -744,7 +730,6 @@ class Monad m => HasDocument m where
 instance HasDocument m => HasDocument (ReaderT r m)
 instance HasDocument m => HasDocument (EventWriterT t w m)
 instance HasDocument m => HasDocument (DynamicWriterT t w m)
-instance HasDocument m => HasDocument (PostBuildT t m)
 instance HasDocument m => HasDocument (RequesterT t request response m)
 instance HasDocument m => HasDocument (QueryT t q m)
 

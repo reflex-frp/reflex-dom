@@ -2,9 +2,11 @@
 {-# LANGUAGE ConstraintKinds #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE FlexibleInstances #-}
+{-# LANGUAGE GeneralizedNewtypeDeriving #-}
 {-# LANGUAGE MultiParamTypeClasses #-}
 {-# LANGUAGE Rank2Types #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE StandaloneDeriving #-}
 {-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE UndecidableInstances #-}
 {-# LANGUAGE LambdaCase #-}
@@ -12,6 +14,9 @@
 {-# LANGUAGE TemplateHaskell #-}
 #endif
 {-# LANGUAGE TypeOperators #-}
+-- MonadWidget and the PostBuildT instances below keep user code compiling,
+-- although reflex deprecates NotReady, PostBuild and PostBuildT.
+{-# OPTIONS_GHC -Wno-deprecations -Wno-orphans #-}
 module Reflex.Dom.Old
        ( MonadWidget
        , El
@@ -56,6 +61,7 @@ import Control.Monad.Fix
 import Control.Monad.IO.Class
 import Control.Monad.Reader
 import Control.Monad.Ref
+import Control.Monad.Trans.Control (liftThrough)
 import Data.Default
 import Data.Dependent.Map as DMap
 import Data.Functor.Misc
@@ -76,7 +82,10 @@ import Reflex.Dom.Builder.Class
 import Reflex.Dom.Builder.Immediate
 import Reflex.Dom.Widget.Basic
 import Reflex.Host.Class
+import Reflex.NotReady.Class
 import Reflex.PerformEvent.Class
+import Reflex.Dom.Prerender (Prerender (..))
+import Reflex.PostBuild.Base (PostBuildT (..), runPostBuildT)
 import Reflex.PostBuild.Class
 import Reflex.TriggerEvent.Class
 
@@ -110,6 +119,7 @@ type MonadWidgetConstraints t m =
   , MonadSample t (Performable m)
   , MonadReflexCreateTrigger t m
   , PostBuild t m
+  , NotReady t m
   , PerformEvent t m
   , MonadIO m
   , MonadIO (Performable m)
@@ -129,6 +139,23 @@ class MonadWidgetConstraints t m => MonadWidget t m
 instance MonadWidgetConstraints t m => MonadWidget t m
 
 type WidgetHost m = Performable m
+
+instance (DomBuilder t m, PerformEvent t m, MonadFix m, MonadHold t m) => DomBuilder t (PostBuildT t m) where
+  type DomBuilderSpace (PostBuildT t m) = DomBuilderSpace m
+  wrapRawElement e = lift . wrapRawElement e
+
+instance (MountableDomBuilder t m, PerformEvent t m, MonadFix m, MonadHold t m) => MountableDomBuilder t (PostBuildT t m) where
+  type DomFragment (PostBuildT t m) = DomFragment m
+  buildDomFragment = liftThrough buildDomFragment
+  mountDomFragment f0 f' = lift $ mountDomFragment f0 f'
+
+deriving instance DomRenderHook t m => DomRenderHook t (PostBuildT t m)
+
+instance HasDocument m => HasDocument (PostBuildT t m)
+
+instance (Prerender t m, ReflexHost t) => Prerender t (PostBuildT t m) where
+  type Client (PostBuildT t m) = PostBuildT t (Client m)
+  prerender server client = PostBuildT $ prerender (runPostBuildT server) (runPostBuildT client)
 
 type El = Element EventResult GhcjsDomSpace
 
@@ -162,12 +189,12 @@ addStaticAttributes attrs cfg = do
   let initialAttrs = Map.fromList $ first (AttributeName Nothing) <$> Map.toList attrs
   pure $ cfg & elementConfig_initialAttributes .~ initialAttrs
 
-instance PostBuild t m => Attributes m (Dynamic t (Map Text Text)) t where
+instance MonadHold t m => Attributes m (Dynamic t (Map Text Text)) t where
   buildElementInternal ns elementTag attrs child = do
     let cfg = def & elementConfig_namespace .~ ns
     buildElementCommon elementTag child =<< addDynamicAttributes attrs cfg
 
-addDynamicAttributes :: PostBuild t m => Dynamic t (Map Text Text) -> ElementConfig er t (DomBuilderSpace m) -> m (ElementConfig er t (DomBuilderSpace m))
+addDynamicAttributes :: (Reflex t, MonadHold t m) => Dynamic t (Map Text Text) -> ElementConfig er t (DomBuilderSpace m) -> m (ElementConfig er t (DomBuilderSpace m))
 addDynamicAttributes attrs cfg = do
   modifyAttrs <- dynamicAttributesToModifyAttributes attrs
   return $ cfg & elementConfig_modifyAttributes .~ fmap mapKeysToAttributeName modifyAttrs
@@ -179,10 +206,10 @@ buildElementCommon elementTag child cfg = element elementTag cfg child
 onEventName :: IsHTMLElement e => EventName en -> e -> EventM e (EventType en) () -> JSM (JSM ())
 onEventName = elementOnEventName
 
-schedulePostBuild :: (PostBuild t m, PerformEvent t m) => WidgetHost m () -> m ()
+schedulePostBuild :: (MonadHold t m, PerformEvent t m) => WidgetHost m () -> m ()
 schedulePostBuild w = do
-  postBuild <- getPostBuild
-  performEvent_ $ w <$ postBuild
+  nowEvent <- now
+  performEvent_ $ w <$ nowEvent
 
 text' :: MonadWidget t m => Text -> m DOM.Text
 text' s = _textNode_raw <$> textNode (def & textNodeConfig_initialContents .~ s)
@@ -269,8 +296,8 @@ elDynHtmlAttr' :: MonadWidget t m => Text -> Map Text Text -> Dynamic t Text -> 
 elDynHtmlAttr' elementTag attrs html = do
   let cfg = def & initialAttributes .~ Map.mapKeys (AttributeName Nothing) attrs
   (e, _) <- element elementTag cfg $ return ()
-  postBuild <- getPostBuild
-  performEvent_ $ liftJSM . Element.setInnerHTML (_element_raw e) <$> leftmost [updated html, tag (current html) postBuild]
+  nowEvent <- now
+  performEvent_ $ liftJSM . Element.setInnerHTML (_element_raw e) <$> leftmost [updated html, tag (current html) nowEvent]
   return e
 
 elDynHtml' :: MonadWidget t m => Text -> Dynamic t Text -> m (Element EventResult GhcjsDomSpace t)

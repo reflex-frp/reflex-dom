@@ -7,3 +7,9 @@ package reflex-dom-core
 
 package reflex-dom
   flags: +use-warp -webkit2gtk +build-examples
+
+-- reflex 0.11.0.0 is not on Hackage yet
+source-repository-package
+  type: git
+  location: https://github.com/reflex-frp/reflex.git
+  tag: e58274c5cf0738d51da69e5394762790d6351078
